@@ -205,7 +205,7 @@ static SEXP write_null_dataset(hid_t file_id, const char *dname) {
   create_parent_groups(file_id, dname);
   hid_t dcpl_id = H5Pcreate(H5P_DATASET_CREATE);
   H5Pset_attr_creation_order(dcpl_id, H5P_CRT_ORDER_TRACKED | H5P_CRT_ORDER_INDEXED);
-  hid_t dset_id = H5Dcreate2(file_id, dname, H5T_STD_I32LE, space_id, lcpl_id, dcpl_id, H5P_DEFAULT);
+  hid_t dset_id = H5Dcreate2(file_id, dname, H5T_STD_I32LE, space_id, lcpl_id, dcpl_id, h5_dapl);
 
   H5Pclose(lcpl_id); H5Pclose(dcpl_id); H5Sclose(space_id);
   if (dset_id < 0) return errmsg_1("Failed to create null dataset: %s", dname);
@@ -246,6 +246,12 @@ SEXP C_h5_write_dataset(SEXP filename, SEXP dset_name, SEXP data, SEXP dtype, SE
   apply_nthreads();
 
   hid_t file_id = open_or_create_file(fname);
+
+  /* An external link can be replaced, but not written through */
+  if (!check_path(file_id, dname, 0)) {
+    H5Fclose(file_id);
+    error("Failed to create dataset: %s", dname);
+  }
 
   /* --- Overwrite Logic --- */
   herr_t status = handle_overwrite(file_id, dname);
@@ -304,7 +310,7 @@ SEXP C_h5_write_dataset(SEXP filename, SEXP dset_name, SEXP data, SEXP dtype, SE
       
       /* Create the dataset passing both LCPL (name encoding) and DCPL (compression) */
       create_parent_groups(file_id, dname);
-      hid_t dset_id = H5Dcreate2(file_id, dname, file_type_id, space_id, lcpl_id, dcpl_id, H5P_DEFAULT);
+      hid_t dset_id = H5Dcreate2(file_id, dname, file_type_id, space_id, lcpl_id, dcpl_id, h5_dapl);
       H5Pclose(lcpl_id);
       H5Pclose(dcpl_id);
       
@@ -345,10 +351,10 @@ SEXP C_h5_write_attribute(SEXP filename, SEXP obj_name, SEXP attr_name, SEXP dat
   const char *oname = Rf_translateCharUTF8(STRING_ELT(obj_name, 0));
   const char *aname = Rf_translateCharUTF8(STRING_ELT(attr_name, 0));
   
-  hid_t file_id = H5Fopen(fname, H5F_ACC_RDWR, H5P_DEFAULT);
+  hid_t file_id = open_file(fname, H5F_ACC_RDWR);
   if (file_id < 0) error("File must exist to write attributes: %s", fname);
   
-  hid_t obj_id = H5Oopen(file_id, oname, H5P_DEFAULT);
+  hid_t obj_id = open_object(file_id, oname);
   if (obj_id < 0) { H5Fclose(file_id); error("Failed to open object: %s", oname); }
 
   SEXP errmsg = R_NilValue;

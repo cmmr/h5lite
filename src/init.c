@@ -5,6 +5,9 @@
 
 
 SEXP C_register_hdf5_filters(void) {
+  /* First, as registering filters looks for plugins */
+  init_access();
+
   hdf5lib_register_all_filters();
 
   /* h5lite reports every failure as an R error with its own message, so
@@ -68,6 +71,10 @@ static const R_CallMethodDef CallEntries[] = {
   {"C_register_hdf5_filters", (DL_FUNC) &C_register_hdf5_filters, 0},
   {"C_destroy_hdf5_filters",  (DL_FUNC) &C_destroy_hdf5_filters,  0},
   {"C_h5_threads",            (DL_FUNC) &C_h5_threads,            1},
+  
+  /* external.c */
+  {"C_h5_external",    (DL_FUNC) &C_h5_external, 2},
+  {"C_h5_refused",     (DL_FUNC) &C_h5_refused, 0},
   
   /* info.c */
   {"C_h5_typeof",      (DL_FUNC) &C_h5_typeof, 2},

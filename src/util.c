@@ -54,6 +54,26 @@ void* get_R_data_ptr(SEXP data) {
 }
 
 /*
+ * Multiplies the dimensions out into `total`. A file can claim any, so returns
+ * 0 if that many elements, of `el_size` bytes each, can't be held in memory.
+ */
+int count_elements(int ndims, const hsize_t *dims, size_t el_size, hsize_t *total) {
+  hsize_t max = (hsize_t)R_XLEN_T_MAX;
+  if (el_size > 1 && max > (hsize_t)(PTRDIFF_MAX / el_size)) max = (hsize_t)(PTRDIFF_MAX / el_size);
+  
+  *total = 0;
+  for (int i = 0; i < ndims; i++) if (dims[i] == 0) return 1;
+  
+  hsize_t n = 1;
+  for (int i = 0; i < ndims; i++) {
+    if (dims[i] > max / n) return 0;
+    n *= dims[i];
+  }
+  *total = n;
+  return n <= max;
+}
+
+/*
  * Transposes a multi-dimensional array between R's column-major order and
  * HDF5's row-major (C) order.
  *
@@ -364,6 +384,9 @@ SEXP C_h5_open_id_count(void) {
  * the file open (and, on Windows, locked) for the rest of the session.
  */
 SEXP C_h5_close_all(void) {
+  free_walk();
+  free_places();
+
   ssize_t n = H5Fget_obj_count(H5F_OBJ_ALL, H5F_OBJ_ALL);
   if (n <= 0) return R_NilValue;
   

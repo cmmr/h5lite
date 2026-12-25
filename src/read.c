@@ -82,6 +82,10 @@ SEXP read_character(
   
   SEXP result = R_NilValue;
   
+  hsize_t n_check;
+  if (!count_elements(1, &total_elements, H5Tget_size(file_type_id), &n_check))
+    return mkChar("Too many strings to hold in memory");
+  
   /* 1. Detect the character set of the file dataset */
   H5T_cset_t file_cset = H5Tget_cset(file_type_id);
   
@@ -259,10 +263,10 @@ SEXP C_h5_read_dataset(SEXP filename, SEXP dataset_name, SEXP rmap, SEXP element
 
   apply_nthreads();
 
-  hid_t file_id = H5Fopen(fname, H5F_ACC_RDONLY, H5P_DEFAULT);
+  hid_t file_id = open_file(fname, H5F_ACC_RDONLY);
   if (file_id < 0) error("Failed to open file: %s", fname);
 
-  hid_t dset_id = H5Dopen2(file_id, dname, H5P_DEFAULT);
+  hid_t dset_id = open_dataset(file_id, dname, NEED_VALUES);
   if (dset_id < 0) { H5Fclose(file_id); error("Failed to open dataset: %s", dname); }
   
   hid_t       file_type_id = H5Dget_type(dset_id);
@@ -339,13 +343,12 @@ SEXP C_h5_read_dataset(SEXP filename, SEXP dataset_name, SEXP rmap, SEXP element
       H5Sselect_hyperslab(space_id, H5S_SELECT_SET, offset, NULL, mem_dims, NULL);
       mem_space_id = H5Screate_simple(ndims, mem_dims, NULL);
       
-      /* Recalculate total elements based on the newly selected hyperslab block */
-      total_elements = 1;
-      for (int i = 0; i < ndims; i++) total_elements *= mem_dims[i];
-    } else {
-      for (int i = 0; i < ndims; i++) total_elements *= dims[i];
     }
   }
+  
+  /* mem_dims is dims, or the newly selected hyperslab block */
+  if (!count_elements(ndims, mem_dims, H5Tget_size(file_type_id), &total_elements))
+    error("Dataset is too large to read: %s", dname);
   
   SEXP result;
   hsize_t *final_dims = has_hyperslab ? mem_dims : dims;
@@ -367,7 +370,7 @@ SEXP C_h5_read_dataset(SEXP filename, SEXP dataset_name, SEXP rmap, SEXP element
     result = read_factor(dset_id, 1, file_type_id, ndims, final_dims, total_elements, mem_space_id, space_id);
   }
   else if (class_id == H5T_COMPOUND) {
-    result = read_data_frame(dset_id, 1, file_type_id, space_id, rmap, mem_space_id, space_id, 
+    result = read_data_frame(dset_id, dname, file_type_id, space_id, rmap, mem_space_id, space_id, 
                              has_hyperslab ? offset : NULL, has_hyperslab ? mem_dims : NULL);
   }
   else {
@@ -376,7 +379,10 @@ SEXP C_h5_read_dataset(SEXP filename, SEXP dataset_name, SEXP rmap, SEXP element
   
   /* For Atomic types, check for attached Dimension Scales and restore names/dimnames */
   if (class_id != H5T_COMPOUND && TYPEOF(result) != CHARSXP) {
-    read_r_dimscales(dset_id, ndims, result, has_hyperslab ? offset : NULL, has_hyperslab ? mem_dims : NULL);
+    PROTECT(result);
+    int ok = read_r_dimscales(dset_id, dname, ndims, result, has_hyperslab ? offset : NULL, has_hyperslab ? mem_dims : NULL);
+    UNPROTECT(1);
+    if (!ok) result = mkChar("Failed to read its dimension scales");
   }
   
   /* Clean up */
@@ -397,10 +403,10 @@ SEXP C_h5_read_attribute(SEXP filename, SEXP obj_name, SEXP attr_name, SEXP rmap
   const char *oname = Rf_translateCharUTF8(STRING_ELT(obj_name, 0));
   const char *aname = Rf_translateCharUTF8(STRING_ELT(attr_name, 0));
   
-  hid_t file_id = H5Fopen(fname, H5F_ACC_RDONLY, H5P_DEFAULT);
+  hid_t file_id = open_file(fname, H5F_ACC_RDONLY);
   if (file_id < 0) error("Failed to open file: %s", fname);
   
-  hid_t attr_id = H5Aopen_by_name(file_id, oname, aname, H5P_DEFAULT, H5P_DEFAULT);
+  hid_t attr_id = open_attribute(file_id, oname, aname);
   if (attr_id < 0) { H5Fclose(file_id); error("Failed to open attribute: %s", aname); }
   
   hid_t       file_type_id = H5Aget_type(attr_id);
@@ -420,7 +426,8 @@ SEXP C_h5_read_attribute(SEXP filename, SEXP obj_name, SEXP attr_name, SEXP rmap
   if (ndims > 0) {
     dims = (hsize_t *)R_alloc(ndims, sizeof(hsize_t));
     H5Sget_simple_extent_dims(space_id, dims, NULL);
-    for (int i = 0; i < ndims; i++) total_elements *= dims[i];
+    if (!count_elements(ndims, dims, H5Tget_size(file_type_id), &total_elements))
+      error("Attribute is too large to read: %s", aname);
   }
   
   SEXP result;
@@ -441,7 +448,7 @@ SEXP C_h5_read_attribute(SEXP filename, SEXP obj_name, SEXP attr_name, SEXP rmap
     result = read_factor(attr_id, 0, file_type_id, ndims, dims, total_elements, H5S_ALL, H5S_ALL);
   }
   else if (class_id == H5T_COMPOUND) {
-    result = read_data_frame(attr_id, 0, file_type_id, space_id, rmap, H5S_ALL, H5S_ALL, NULL, NULL);
+    result = read_data_frame(attr_id, NULL, file_type_id, space_id, rmap, H5S_ALL, H5S_ALL, NULL, NULL);
   }
   else {
     result = mkChar("Unsupported HDF5 type"); // # nocov

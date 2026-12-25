@@ -195,7 +195,7 @@ h5_delete <- function(file, name, attr = NULL, warn = TRUE) {
   if (!file.exists(file)) stop("File '", file, "' does not exist.")
 
   # Warn but do not error if the target doesn't exist.
-  if (h5_exists(file, name, attr)) {
+  if (in_file(file, name, attr)) {
     if (is.null(attr)) { h5_call(.Call("C_h5_delete",      file, name, PACKAGE = "h5lite")) }
     else               { h5_call(.Call("C_h5_delete_attr", file, name, attr, PACKAGE = "h5lite")) }
   }

@@ -51,7 +51,7 @@ validate_strings <- function (file, name = "/", attr = NULL, must_exist = FALSE)
     if (!file.exists(file)) stop("File '", file, "' does not exist.", call. = FALSE)
     
     # Check Object/Attribute Existence
-    if (!h5_call(.Call("C_h5_exists", file, name, attr, PACKAGE = "h5lite"))) {
+    if (!in_file(file, name, attr)) {
       if (is.null(attr)) { stop("Object '", name, "' does not exist in file '", file, "'.", call. = FALSE) } 
       else               { stop("Attribute '", attr, "' does not exist on object '", name, "'.", call. = FALSE) }
     }
@@ -167,4 +167,13 @@ validate_as <- function (as) {
     stop("The `as` argument's names cannot be NA or an empty string.")
 
   return (as)
+}
+
+
+#' Does an object or attribute exist? Unlike [h5_exists()], fails if that can't be
+#' told without following an external link.
+#' @noRd
+#' @keywords internal
+in_file <- function (file, name, attr = NULL) {
+  h5_call(.Call("C_h5_exists", file, name, attr, PACKAGE = "h5lite"))
 }

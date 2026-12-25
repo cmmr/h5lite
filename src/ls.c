@@ -141,7 +141,35 @@ static int is_hidden_attr(const char *name) {
 }
 
 
+/* Names are the file's: keep them from moving the cursor or breaking the line. */
+static const char *printable(char *name) {
+  if (!name) return "?"; // # nocov
+  for (char *c = name; *c; c++)
+    if ((unsigned char)*c < 0x20 || *c == 0x7F) *c = '?';
+  return name;
+}
+
+
 /* --- RECURSIVE PRINTING LOGIC --- */
+
+/* The groups being printed, to notice one that is inside itself. */
+typedef struct parent_t {
+  const struct parent_t *up;
+  unsigned long          fileno;
+  H5O_token_t            token;
+} parent_t;
+
+static int is_parent(const parent_t *p, const H5O_info_t *info) {
+  for (; p; p = p->up)
+    if (p->fileno == info->fileno && memcmp(&p->token, &info->token, sizeof(p->token)) == 0) return 1;
+  return 0;
+}
+
+/* Prints one member of a group that isn't there to be opened. */
+static void print_link(const char *prefix, const char *connector, const char *name,
+                       const char *col, const char *what, const char *reset) {
+  Rprintf("%s%s %s %s%s%s\n", prefix, connector, name, col, what, reset);
+}
 
 /*
  * Recursively lists contents of a group/object with UTF-8 tree formatting.
@@ -149,10 +177,13 @@ static int is_hidden_attr(const char *name) {
  * @param prefix The current ASCII prefix string.
  * @param show_attrs Boolean (1 or 0) indicating whether to list attributes.
  * @param show_members Boolean (1 or 0) indicating whether to list compound members.
+ * @param up The groups that this one is in.
  */
-static void h5_list_recursive(hid_t loc_id, const char *prefix, int show_attrs, int show_members, int show_markup) {
+static void h5_list_recursive(hid_t loc_id, const char *prefix, int show_attrs, int show_members, int show_markup, const parent_t *up) {
   
-  
+  /* A file can have groups nested deeper than C can recurse */
+  R_CheckStack();
+  R_CheckUserInterrupt();
   
   /* --- COLOR & FORMATTING DEFINITIONS --- */
   
@@ -171,6 +202,7 @@ static void h5_list_recursive(hid_t loc_id, const char *prefix, int show_attrs, 
   
   H5O_info_t oinfo;
   if(H5Oget_info(loc_id, &oinfo, fields) < 0) return;
+  parent_t self = { up, oinfo.fileno, oinfo.token };
   
     /* 1. Count Attributes, leaving out HDF5's dimension scale bookkeeping */
   H5_index_t attr_idx  = attr_index(loc_id);
@@ -195,14 +227,10 @@ static void h5_list_recursive(hid_t loc_id, const char *prefix, int show_attrs, 
     }
   }
   
-  /* 3. Count Links (children objects) if this is a group */
-  hsize_t n_links = 0;
-  if (oinfo.type == H5O_TYPE_GROUP) {
-    H5G_info_t ginfo;
-    if(H5Gget_info(loc_id, &ginfo) >= 0) {
-      n_links = ginfo.nlinks;
-    }
-  }
+  /* 3. List Links (children objects), in creation order where tracked, if this is a group */
+  link_list_t links = { NULL, 0, 0 };
+  if (oinfo.type == H5O_TYPE_GROUP) list_links(loc_id, link_index(loc_id), &links);
+  hsize_t n_links = links.n;
   
   hsize_t total_items = n_attrs + n_members + n_links;
   
@@ -241,7 +269,7 @@ static void h5_list_recursive(hid_t loc_id, const char *prefix, int show_attrs, 
       Rprintf("%s%s @%s%s%s %s%s%s\n", 
               prefix, 
               (is_last ? conn_last : conn_norm), 
-              col_italic, attr_name, col_reset, 
+              col_italic, printable(attr_name), col_reset, 
               col_subtle, type_str, col_reset);
       
       /* Check for Compound Attribute Members */
@@ -265,7 +293,7 @@ static void h5_list_recursive(hid_t loc_id, const char *prefix, int show_attrs, 
              Rprintf("%s%s $%s%s%s %s%s%s\n", 
                      memb_prefix,
                      (is_last_memb ? conn_last : conn_norm),
-                     col_italic, mname, col_reset, 
+                     col_italic, printable(mname), col_reset, 
                      col_subtle, mtype_str, col_reset);
              
              H5free_memory(mname);
@@ -297,7 +325,7 @@ static void h5_list_recursive(hid_t loc_id, const char *prefix, int show_attrs, 
       Rprintf("%s%s $%s%s%s %s%s%s\n", 
               prefix, 
               (is_last ? conn_last : conn_norm), 
-              col_italic, memb_name, col_reset, 
+              col_italic, printable(memb_name), col_reset, 
               col_subtle, type_str, col_reset);
 
       H5free_memory(memb_name);
@@ -306,32 +334,25 @@ static void h5_list_recursive(hid_t loc_id, const char *prefix, int show_attrs, 
     H5Tclose(compound_tid);
   }
 
-    /* --- PHASE 3: Links (Children), in creation order where tracked --- */
-  H5_index_t link_idx = (n_links > 0) ? link_index(loc_id) : H5_INDEX_NAME;
+  /* --- PHASE 3: Links (Children) --- */
   for (hsize_t i = 0; i < n_links; i++) {
     hsize_t global_idx = n_attrs + n_members + i;
     int is_last = (global_idx == total_items - 1);
-
-    /* Get Link Name */
-    ssize_t name_len = H5Lget_name_by_idx(loc_id, ".", link_idx, H5_ITER_INC, i, NULL, 0, H5P_DEFAULT);
-    if (name_len < 0) continue;
-    char *name = (char *)malloc((size_t)name_len + 1);
-    if (!name) continue; // # nocov
-    H5Lget_name_by_idx(loc_id, ".", link_idx, H5_ITER_INC, i, name, (size_t)name_len + 1, H5P_DEFAULT);
+    char *name = links.x[i].name;
+    const char *conn = is_last ? conn_last : conn_norm;
     
     /* Open Object to inspect type/recurse */
-    hid_t oid = H5Oopen(loc_id, name, H5P_DEFAULT);
-    if (oid < 0) { // # nocov start
-      Rprintf("%s%s %s %s<Error>%s\n", 
-              prefix, (is_last ? conn_last : conn_norm), 
-                            name, col_subtle, col_reset);
-      free(name);
+    hid_t oid = open_object(loc_id, name);
+    if (oid < 0) {
+      char what[512];
+      describe_refusal(what, sizeof(what));
+      print_link(prefix, conn, printable(name), col_subtle, printable(what), col_reset);
       continue;
-    } // # nocov end
+    }
     
     /* Determine Object Info */
     H5O_info_t child_info;
-    H5Oget_info(oid, &child_info, H5O_INFO_BASIC);
+    if (H5Oget_info(oid, &child_info, H5O_INFO_BASIC) < 0) { H5Oclose(oid); continue; }
     
     char type_str[256] = ""; 
     int is_group = (child_info.type == H5O_TYPE_GROUP);
@@ -343,9 +364,13 @@ static void h5_list_recursive(hid_t loc_id, const char *prefix, int show_attrs, 
     } else if (is_dataset) {
       hid_t dtype = H5Dget_type(oid);
       if (H5Tget_class(dtype) == H5T_COMPOUND) is_compound_ds = 1;
-      hid_t dspace = H5Dget_space(oid);
-      format_type_and_dims(dtype, dspace, type_str, sizeof(type_str));
-      H5Sclose(dspace);
+      if (check_dataset(oid, name, NEED_EXTENT)) {
+        hid_t dspace = H5Dget_space(oid);
+        format_type_and_dims(dtype, dspace, type_str, sizeof(type_str));
+        H5Sclose(dspace);
+      } else {
+        describe_refusal(type_str, sizeof(type_str));
+      }
       H5Tclose(dtype);
     } else {
       snprintf(type_str, sizeof(type_str), "<NamedType>");  // # nocov
@@ -358,15 +383,16 @@ static void h5_list_recursive(hid_t loc_id, const char *prefix, int show_attrs, 
     if (is_group) {
       Rprintf("%s%s %s/\n", 
               prefix, (is_last ? conn_last : conn_norm), 
-              name);
+              printable(name));
     } else {
       Rprintf("%s%s %s %s%s%s\n", 
               prefix, (is_last ? conn_last : conn_norm), 
-              name, col_subtle, type_str, col_reset);
+              printable(name), col_subtle, printable(type_str), col_reset);
     }
     
     /* Recurse if Group OR if Compound Dataset (to show members) OR if Attributes requested */
     int should_recurse = is_group || show_attrs || (is_compound_ds && show_members);
+    if (is_group && is_parent(&self, &child_info)) should_recurse = 0;
     
     if (should_recurse) {
       /* Create new prefix */
@@ -375,12 +401,12 @@ static void h5_list_recursive(hid_t loc_id, const char *prefix, int show_attrs, 
       /* Safety: Ensure we don't overflow the prefix stack buffer */
       snprintf(new_prefix, sizeof(new_prefix), "%s%s", prefix, (is_last ? pref_last : pref_norm));
       
-            h5_list_recursive(oid, new_prefix, show_attrs, show_members, show_markup);
+      h5_list_recursive(oid, new_prefix, show_attrs, show_members, show_markup, &self);
     }
 
     H5Oclose(oid);
-    free(name);
   }
+  close_links(&links);
 }
 
 /*
@@ -398,14 +424,14 @@ SEXP C_h5_str(SEXP filename, SEXP group_name, SEXP attrs, SEXP members, SEXP mar
   int show_members = LOGICAL(members)[0];
   int show_markup  = LOGICAL(markup)[0];
   
-  hid_t file_id = H5Fopen(fname, H5F_ACC_RDONLY, H5P_DEFAULT);
+  hid_t file_id = open_file(fname, H5F_ACC_RDONLY);
   if (file_id < 0) error("Failed to open file: %s", fname);
   
-  hid_t group_id = H5Oopen(file_id, gname, H5P_DEFAULT);
-  if (group_id < 0) { // # nocov start
+  hid_t group_id = open_object(file_id, gname);
+  if (group_id < 0) {
     H5Fclose(file_id); 
     error("Failed to open group/object: %s", gname); 
-  } // # nocov end
+  }
   
   /* Print Header (Directory Style) */
   /* If it's a group, append trailing slash for consistency */
@@ -418,7 +444,7 @@ SEXP C_h5_str(SEXP filename, SEXP group_name, SEXP attrs, SEXP members, SEXP mar
   }
   
   /* Start Recursion with empty prefix */
-  h5_list_recursive(group_id, "", show_attrs, show_members, show_markup);
+  h5_list_recursive(group_id, "", show_attrs, show_members, show_markup, NULL);
   
   H5Oclose(group_id);
   H5Fclose(file_id);
@@ -427,156 +453,101 @@ SEXP C_h5_str(SEXP filename, SEXP group_name, SEXP attrs, SEXP members, SEXP mar
 }
 
 
-/* --- DATA COLLECTION HELPERS --- */
+/* --- LISTING --- */
 
-/*
- * Helper to check if an object name is an HDF5 dimension scale.
- */
-static int is_dimension_scale(hid_t loc_id, const char *name) {
-  hid_t did = H5Dopen(loc_id, name, H5P_DEFAULT);
-  if (did < 0) return 0;
-  int is_scale = H5DSis_scale(did);
-  H5Dclose(did);
-  return (is_scale > 0);
+typedef struct {
+  SEXP        names;       /* A growing character vector, protected at `index` */
+  PROTECT_INDEX index;
+  R_xlen_t    n;
+  size_t      bytes;
+  const char *prefix;      /* For full names */
+  int         show_scales;
+} listing_t;
+
+static void add_name(listing_t *list, const char *name) {
+  list->bytes += strlen(name);
+  if (list->bytes > MAX_NAME_BYTES) error("The names of the objects in this file are too long to list");
+  if (list->n == XLENGTH(list->names))
+    REPROTECT(list->names = xlengthgets(list->names, 2 * list->n), list->index);
+  SET_STRING_ELT(list->names, list->n++, mkCharCE(name, CE_UTF8));
 }
 
-/*
- * H5Ovisit callback for recursively listing objects.
- * This is used for `h5_ls(recursive = TRUE)`.
- */
-static herr_t op_visit_cb(hid_t obj, const char *name, const H5O_info_t *info, void *op_data) {
-  h5_op_data_t *data = (h5_op_data_t *)op_data;
-  /* Skip the root object itself. */
-  if (strcmp(name, ".") == 0 || strlen(name) == 0) return 0;
+/* walk_file() callback for `h5_ls(recursive = TRUE)`. Lists objects, so only
+ * what hard links lead to. */
+static int list_object(hid_t obj_id, size_t i, void *op_data) {
+  listing_t *list = (listing_t *)op_data;
+  if (walked_link(i)->type != H5L_TYPE_HARD) return 0;
+  if (!list->show_scales && obj_id >= 0 && H5Iget_type(obj_id) == H5I_DATASET && is_scale(obj_id)) return 0;
   
-  /* Filter out dimension scales if requested */
-  if (!data->show_scales && info->type == H5O_TYPE_DATASET) {
-    if (is_dimension_scale(obj, name)) return 0;
-  }
-  
-  /* If names is not NULL, we are in the "fill" pass. Otherwise, we are counting. */
-  if (data->names != R_NilValue) {
-    if (data->full_names) {
-      int gname_is_root = (strcmp(data->gname, "/") == 0);
-      size_t len = (gname_is_root ? 1 : strlen(data->gname)) + 1 + strlen(name) + 1;
-      char *full_name = (char *)malloc(len);
-      if (gname_is_root) {
-        snprintf(full_name, len, "/%s", name);
-      } else {
-        snprintf(full_name, len, "%s/%s", data->gname, name);
-      }
-      SET_STRING_ELT(data->names, data->idx, mkCharCE(full_name, CE_UTF8));
-      free(full_name);
-    } else {
-      SET_STRING_ELT(data->names, data->idx, mkCharCE(name, CE_UTF8));
-    }
-    data->idx++;
-  } else {
-    data->count++;
-  }
+  char *path = walked_path(i, list->prefix);
+  if (!path) return -1; // # nocov
+  add_name(list, path);
+  free(path);
   return 0;
 }
 
-/*
- * H5Literate callback for non-recursively listing objects.
- * This is used for `h5_ls(recursive = FALSE)`.
- */
-static herr_t op_iterate_cb(hid_t group, const char *name, const H5L_info_t *info, void *op_data) {
-  h5_op_data_t *data = (h5_op_data_t *)op_data;
-  
-  /* Filter out dimension scales if requested */
-  if (!data->show_scales) {
-    H5O_info_t oinfo;
-    /* Use H5Oget_info_by_name to determine if it's a dataset */
-    if (H5Oget_info_by_name(group, name, &oinfo, H5O_INFO_BASIC, H5P_DEFAULT) >= 0) {
-      if (oinfo.type == H5O_TYPE_DATASET) {
-        if (is_dimension_scale(group, name)) return 0;
-      }
-    }
-  }
-  
-  /* If names is not NULL, we are in the "fill" pass. Otherwise, we are counting. */
-  if (data->names != R_NilValue) {
-    if (data->full_names) {
-      int gname_is_root = (strcmp(data->gname, "/") == 0);
-      size_t len = (gname_is_root ? 1 : strlen(data->gname)) + 1 + strlen(name) + 1;
-      char *full_name = (char *)malloc(len);
-      if (gname_is_root) {
-        snprintf(full_name, len, "/%s", name);
-      } else {
-        snprintf(full_name, len, "%s/%s", data->gname, name);
-      }
-      SET_STRING_ELT(data->names, data->idx, mkCharCE(full_name, CE_UTF8));
-      free(full_name);
-    } else {
-      SET_STRING_ELT(data->names, data->idx, mkCharCE(name, CE_UTF8));
-    }
-    data->idx++;
-  } else {
-    data->count++;
-  }
-  return 0;
+/* Whether a member of a group is a dimension scale. Links to elsewhere aren't
+ * followed to find out. */
+static int is_scale_name(hid_t group_id, const char *name) {
+  int   res = 0;
+  hid_t id  = -1;
+  H5E_BEGIN_TRY { id = open_object(group_id, name); } H5E_END_TRY;
+  forget_refusal();
+  if (id < 0) return 0;
+  if (H5Iget_type(id) == H5I_DATASET) res = is_scale(id);
+  H5Oclose(id);
+  return res;
 }
 
 /*
  * C implementation of h5_ls().
  * Lists objects in a group, either recursively or non-recursively.
- * It uses a two-pass approach: first pass counts items, second pass allocates and fills the R vector.
  * Objects are listed by name, or with `creation_order` in the order they were
- * created (where the file tracks it), as h5_read() needs to rebuild lists.
+ * created (where the group tracks it, and not recursively), as h5_read() needs
+ * to rebuild lists.
  */
 SEXP C_h5_ls(SEXP filename, SEXP group_name, SEXP recursive, SEXP full_names, SEXP scales, SEXP creation_order) {
   const char *fname = Rf_translateCharUTF8(STRING_ELT(filename, 0));
   const char *gname = Rf_translateCharUTF8(STRING_ELT(group_name, 0));
-  int is_recursive   = LOGICAL(recursive)[0];
-  int use_full_names = LOGICAL(full_names)[0];
-  int show_scales    = LOGICAL(scales)[0];
-  int by_creation    = LOGICAL(creation_order)[0];
+  int by_creation   = LOGICAL(creation_order)[0];
   
-  hid_t file_id = H5Fopen(fname, H5F_ACC_RDONLY, H5P_DEFAULT);
+  hid_t file_id = open_file(fname, H5F_ACC_RDONLY);
   if (file_id < 0) error("Failed to open file: %s", fname);
   
-  hid_t group_id = H5Oopen(file_id, gname, H5P_DEFAULT);
+  hid_t group_id = open_object(file_id, gname);
   if (group_id < 0) { H5Fclose(file_id); error("Failed to open group/object: %s", gname); }
   
-  /* Initialize the data structure to pass to the callback. */
-  h5_op_data_t op_data;
-  op_data.count       = 0;
-  op_data.idx         = 0;
-  op_data.names       = R_NilValue;
-  op_data.gname       = gname;
-  op_data.full_names  = use_full_names;
-  op_data.show_scales = show_scales;
+  listing_t list = { R_NilValue, 0, 0, 0, NULL, LOGICAL(scales)[0] };
+  PROTECT_WITH_INDEX(list.names = allocVector(STRSXP, 64), &list.index);
+  if (LOGICAL(full_names)[0]) list.prefix = (strcmp(gname, "/") == 0) ? "" : gname;
   
-  /* Creation order needs the group to track it (and, recursively, every group
-   * below), so fall back to names if it doesn't. */
-  H5_index_t idx    = by_creation ? link_index(group_id) : H5_INDEX_NAME;
-  herr_t     status = 0;
-
-  /* First pass: Count the number of items. `op_data.names` is NULL. */
-  H5E_BEGIN_TRY {
-    if (is_recursive) { status = H5Ovisit(group_id, idx, H5_ITER_INC, op_visit_cb, &op_data, H5O_INFO_BASIC); }
-    else              { status = H5Literate(group_id, idx, H5_ITER_INC, NULL, op_iterate_cb, &op_data); }
-  } H5E_END_TRY;
-  if (status < 0 && idx == H5_INDEX_CRT_ORDER) {
-    idx = H5_INDEX_NAME;
-    op_data.count = 0;
-    if (is_recursive) { H5Ovisit(group_id, idx, H5_ITER_INC, op_visit_cb, &op_data, H5O_INFO_BASIC); }
-    else              { H5Literate(group_id, idx, H5_ITER_INC, NULL, op_iterate_cb, &op_data); }
+  if (LOGICAL(recursive)[0]) {
+    walk_file(group_id, list_object, &list);
+    free_walk();
   }
-
-  /* Second pass: Allocate the R vector and fill it with names. */
-  if (op_data.count > 0) {
-    PROTECT(op_data.names = allocVector(STRSXP, op_data.count));
-    if (is_recursive) { H5Ovisit(group_id, idx, H5_ITER_INC, op_visit_cb, &op_data, H5O_INFO_BASIC); }
-    else              { H5Literate(group_id, idx, H5_ITER_INC, NULL, op_iterate_cb, &op_data); }
-  } else {
-    PROTECT(op_data.names = allocVector(STRSXP, 0));
+  else if (H5Iget_type(group_id) == H5I_GROUP) {
+    link_list_t links = { NULL, 0, 0 };
+    list_links(group_id, by_creation ? link_index(group_id) : H5_INDEX_NAME, &links);
+    for (size_t i = 0; i < links.n; i++) {
+      const char *name = links.x[i].name;
+      if (!list.show_scales && is_scale_name(group_id, name)) continue;
+      void *vmax = vmaxget();
+      if (list.prefix) {
+        size_t size = strlen(list.prefix) + strlen(name) + 2;
+        char  *path = R_alloc(size, 1);
+        snprintf(path, size, "%s/%s", list.prefix, name);
+        name = path;
+      }
+      add_name(&list, name);
+      vmaxset(vmax);
+    }
+    close_links(&links);
   }
   
   H5Oclose(group_id);
   H5Fclose(file_id);
   
+  SEXP names = xlengthgets(list.names, list.n);
   UNPROTECT(1);
-  return op_data.names;
+  return names;
 }

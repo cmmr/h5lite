@@ -42,8 +42,9 @@
 #'   `h5_write(data, file, "dset")`.
 #'
 #'   The available methods are: `attr_names`, `cd`, `class`, `close`, 
-#'   `create_group`, `delete`, `dim`, `exists`, `is_dataset`, `is_group`, 
-#'   `length`, `ls`, `move`, `names`, `pwd`, `read`, `str`, `typeof`, `write`.
+#'   `create_group`, `delete`, `dim`, `exists`, `external`, `inspect`, 
+#'   `is_dataset`, `is_group`, `length`, `ls`, `move`, `names`, `pwd`, 
+#'   `read`, `str`, `typeof`, `write`.
 #' }
 #'
 #' \subsection{Navigation (`$cd()`, `$pwd()`)}{
@@ -127,6 +128,7 @@ h5_open <- function (file) {
   env$delete       = h5_method(env, h5_delete)
   env$dim          = h5_method(env, h5_dim)
   env$exists       = h5_method(env, h5_exists,       name = ".")
+  env$external     = h5_method(env, h5_external,     name = ".")
   env$inspect      = h5_method(env, h5_inspect)
   env$is_dataset   = h5_method(env, h5_is_dataset)
   env$is_group     = h5_method(env, h5_is_group)

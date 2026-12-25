@@ -123,6 +123,13 @@ which take precedence over the global default (\code{.}).
 }
 }
 
+\section{Data in Other Files}{
+
+An HDF5 file can take data from other files. Unless the \code{h5lite.external} option
+is \code{TRUE}, reading such data is an error of class \code{h5lite_external_error}, and the
+other files are not opened. See \code{\link[=h5_external]{h5_external()}}.
+}
+
 \examples{
 file <- tempfile(fileext = ".h5")
 
@@ -173,5 +180,5 @@ h5_read(file, "array_data", start = c(2, 1))
 unlink(file)
 }
 \seealso{
-\code{\link[=h5_write]{h5_write()}}
+\code{\link[=h5_write]{h5_write()}}, \code{\link[=h5_external]{h5_external()}}
 }

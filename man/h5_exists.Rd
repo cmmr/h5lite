@@ -38,6 +38,10 @@ and \code{attr} is \code{NULL}, the function checks if the specific object exist
 \item \strong{Testing for an Attribute:} If \code{attr} is provided, the function checks
 if that attribute exists on the specified object \code{name}.
 }
+
+A link to another file exists, but \code{h5lite} doesn't look in that file unless
+allowed to, so this returns \code{FALSE} for an attribute of what the link leads to,
+and for anything in it. See \code{\link[=h5_external]{h5_external()}}.
 }
 \examples{
 file <- tempfile(fileext = ".h5")

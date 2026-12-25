@@ -87,6 +87,11 @@
 #' * **Specific vs Generic:** Specific keys (e.g., `.uint32`) take precedence over generic keys (e.g., `.uint`),
 #'   which take precedence over the global default (`.`).
 #'
+#' @section Data in Other Files:
+#' An HDF5 file can take data from other files. Unless the `h5lite.external` option
+#' is `TRUE`, reading such data is an error of class `h5lite_external_error`, and the
+#' other files are not opened. See [h5_external()].
+#'
 #' @note
 #' The `@` prefix is **only** used to configure attached attributes when reading a dataset (`attr = NULL`).
 #' If you are reading a specific attribute directly (e.g., `h5_read(..., attr = "id")`), do **not** use
@@ -97,7 +102,7 @@
 #' @return An R object corresponding to the HDF5 object or attribute.
 #'   Returns `NULL` if the object is skipped via `as = "null"`.
 #' 
-#' @seealso [h5_write()]
+#' @seealso [h5_write()], [h5_external()]
 #' @export
 #' @examples
 #' file <- tempfile(fileext = ".h5")

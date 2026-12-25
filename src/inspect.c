@@ -74,14 +74,14 @@ SEXP C_h5_inspect(SEXP filename, SEXP dset_name) {
   const char *dname = Rf_translateCharUTF8(STRING_ELT(dset_name, 0));
   
   /* Open the file and dataset read-only */
-  hid_t file_id = H5Fopen(fname, H5F_ACC_RDONLY, H5P_DEFAULT);
+  hid_t file_id = open_file(fname, H5F_ACC_RDONLY);
   if (file_id < 0) error("Failed to open file for inspection: %s", fname);
   
-  hid_t dset_id = H5Dopen2(file_id, dname, H5P_DEFAULT);
-  if (dset_id < 0) { // # nocov start
+  hid_t dset_id = open_dataset(file_id, dname, NEED_EXTENT);
+  if (dset_id < 0) {
     H5Fclose(file_id);
     error("Failed to open dataset: %s", dname);
-  } // # nocov end
+  }
   
   /* Get Dataset Creation Property List (DCPL) */
   hid_t dcpl_id = H5Dget_create_plist(dset_id);

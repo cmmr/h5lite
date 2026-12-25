@@ -26,6 +26,9 @@ the paths are relative to the root of the file. If \code{name} is another group,
 the paths are relative to that group (unless \code{full.names = TRUE}, which
 returns absolute paths such as \code{"/group/dataset"}).
 
+Soft links, and links to other files (see \code{\link[=h5_external]{h5_external()}}), are only
+included with \code{recursive = FALSE}.
+
 Names are in the order \code{\link[=sort]{sort()}} puts them, which depends on the locale.
 \code{\link[=h5_read]{h5_read()}} instead returns a group's contents in the order they were
 written, where the file records it.

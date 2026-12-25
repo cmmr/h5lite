@@ -12,6 +12,7 @@
 #'   \item **Simple API:** Use familiar functions like [h5_read()] and [h5_write()].
 #'   \item **Automatic Handling:** Dimensions, data types, and group creation are handled automatically.
 #'   \item **Safe by Default:** Auto-selects a safe R data type for numeric data to prevent overflow.
+#'   \item **Keeps to Your File:** Files that refer to other files on your computer aren't followed there. See [h5_external()].
 #'   \item **Easy Installation:** The required HDF5 library is bundled with the package.
 #' }
 #'

@@ -38,7 +38,7 @@
 h5_inspect <- function(file, name) {
   file <- validate_strings(file, name, must_exist = TRUE)
   
-  if (!h5_is_dataset(file, name)) {
+  if (h5_is_group(file, name)) {
     stop("Target must be a dataset to inspect its DCPL.")
   }
   

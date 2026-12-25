@@ -19,6 +19,8 @@ If you've struggled with complex HDF5 bindings in the past, `h5lite` offers a fr
 
 3.  **Smart Defaults, Full Control:** It automatically selects the most efficient data types (e.g., saving space by storing small integers as `int8`), but gives you granular control when you need to conform to a strict spec.
 
+4.  **Safe with Other People's Files:** An HDF5 file can point to any other file on your computer. `h5lite` doesn't follow it there unless you say so.
+
 
 ## Installation
 

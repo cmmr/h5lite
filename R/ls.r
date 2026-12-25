@@ -16,6 +16,9 @@
 #'   the paths are relative to that group (unless `full.names = TRUE`, which
 #'   returns absolute paths such as `"/group/dataset"`).
 #'
+#'   Soft links, and links to other files (see [h5_external()]), are only
+#'   included with `recursive = FALSE`.
+#'
 #'   Names are in the order [sort()] puts them, which depends on the locale.
 #'   [h5_read()] instead returns a group's contents in the order they were
 #'   written, where the file records it.
@@ -64,6 +67,10 @@ h5_ls <- function(file, name = "/", recursive = TRUE, full.names = FALSE, scales
 #' This function **does not read any data** into R. It only inspects the
 #' metadata (names, types, dimensions) of the objects in the file, making it
 #' fast and memory-safe for arbitrarily large files.
+#'
+#' Links to objects in other files, and virtual datasets, are shown with the file and
+#' object they refer to, as `<external link: file.h5, /object>`. Those files are not
+#' opened, unless the `h5lite.external` option is `TRUE` (see [h5_external()]).
 #'
 #' @param file The path to the HDF5 file.
 #' @param name The name of the group or dataset to display. Defaults to the root

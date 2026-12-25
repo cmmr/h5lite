@@ -32,6 +32,9 @@ destroy_filters <- function() { # nocov start
 #' An R error raised inside a C function skips that function's cleanup. Since
 #' h5lite never keeps handles open between calls, anything still open after an
 #' error is a leak, which on Windows also locks the file until R exits.
+#'
+#' If the call failed because going on would have opened another file, the error
+#' is given the class `h5lite_external_error`. See [h5_external()].
 #' @noRd
 #' @keywords internal
 #' @param expr A `.Call()` expression, evaluated lazily.
@@ -40,7 +43,8 @@ h5_call <- function(expr) {
     expr  = expr,
     error = function(e) {
       .Call("C_h5_close_all", PACKAGE = "h5lite")
-      stop(e)
+      refused <- .Call("C_h5_refused", PACKAGE = "h5lite")
+      stop(if (is.null(refused)) e else external_error(refused))
     })
 }
 

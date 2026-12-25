@@ -3,10 +3,12 @@
 
 /* --- COMPOUND (DATA FRAME) READER --- */
 
+/* `dname` is the dataset's name, or NULL to read an attribute. */
 SEXP read_data_frame(
-    hid_t obj_id, int is_dataset, hid_t file_type_id, hid_t space_id, SEXP rmap, 
+    hid_t obj_id, const char *dname, hid_t file_type_id, hid_t space_id, SEXP rmap, 
     hid_t mem_space_id, hid_t file_space_id, hsize_t *offset, hsize_t *mem_dims) {
   
+  int is_dataset = (dname != NULL);
   int ndims = H5Sget_simple_extent_ndims(space_id);
   hsize_t n_rows;
   
@@ -107,7 +109,8 @@ SEXP read_data_frame(
   }
   
   /* 3. Read Data */
-  char *buffer = (char *)malloc(n_rows * total_mem_size);
+  hsize_t n_check;
+  char *buffer = count_elements(1, &n_rows, total_mem_size, &n_check) ? (char *)malloc(n_rows * total_mem_size) : NULL;
   if (!buffer) { // # nocov start
     H5Tclose(mem_type_id); UNPROTECT(1);
     for (int c = 0; c < n_cols; c++) H5Tclose(mem_member_types[c]);
@@ -180,7 +183,7 @@ SEXP read_data_frame(
       SEXP levels = PROTECT(allocVector(STRSXP, n_levels));
       for (int i = 0; i < n_levels; i++) {
         char *lname = H5Tget_member_name(file_member_type, i);
-        SET_STRING_ELT(levels, i, mkCharCE(lname, CE_UTF8));
+        SET_STRING_ELT(levels, i, lname ? mkCharCE(lname, CE_UTF8) : NA_STRING);
         H5free_memory(lname);
       }
       setAttrib(r_column, R_LevelsSymbol, levels);
@@ -256,56 +259,53 @@ SEXP read_data_frame(
   INTEGER(row_names_attr)[0] = NA_INTEGER;
   INTEGER(row_names_attr)[1] = -n_rows; 
   
-  if (is_dataset) {
-    if (H5DSget_num_scales(obj_id, 0) > 0) {
-      scale_visitor_t vis_data = { -1, 0 };
-      H5DSiterate_scales(obj_id, 0, NULL, visitor_find_scale, &vis_data);
+  int   refused  = 0;
+  hid_t scale_id = -1;
+  if (is_dataset && open_scales(obj_id, 0, &scale_id, 1) == 1) {
+    if (!check_dataset(scale_id, dname, NEED_VALUES)) { refused = 1; }
+    else {
+      hid_t s_type   = H5Dget_type(scale_id);
       
-      if (vis_data.found && vis_data.scale_id >= 0) {
-        hid_t scale_id = vis_data.scale_id;
-        hid_t s_type   = H5Dget_type(scale_id);
+      if (H5Tget_class(s_type) == H5T_STRING) {
+        hid_t s_space = H5Dget_space(scale_id);
+        int s_ndims = H5Sget_simple_extent_ndims(s_space);
         
-        if (H5Tget_class(s_type) == H5T_STRING) {
-          hid_t s_space = H5Dget_space(scale_id);
-          int s_ndims = H5Sget_simple_extent_ndims(s_space);
-          
-          hid_t scale_mem_space = H5S_ALL;
-          hsize_t total = H5Sget_simple_extent_npoints(s_space);
+        hid_t scale_mem_space = H5S_ALL;
+        hsize_t total = H5Sget_simple_extent_npoints(s_space);
 
-          /* Only a 1D scale with one label per row can serve as row names */
-          int usable = (s_ndims == 1 && total == (hsize_t)H5Sget_simple_extent_npoints(space_id));
+        /* Only a 1D scale with one label per row can serve as row names */
+        int usable = (s_ndims == 1 && total == (hsize_t)H5Sget_simple_extent_npoints(space_id));
 
-          /* Extract the specific scale subset mapping to our row offset/count */
-          if (usable && offset != NULL && mem_dims != NULL) {
-            hsize_t s_offset[1] = { offset[0] };
-            hsize_t s_count[1]  = { mem_dims[0] };
-            H5Sselect_hyperslab(s_space, H5S_SELECT_SET, s_offset, NULL, s_count, NULL);
-            scale_mem_space = H5Screate_simple(1, s_count, NULL);
-            total = s_count[0];
-          }
-          
-          /* Safely verify the scale matches our exact row extraction count */
-          if (usable && total == (hsize_t)n_rows) {
-            hsize_t *s_dims = (hsize_t*)R_alloc(s_ndims > 0 ? s_ndims : 1, sizeof(hsize_t));
-            if (s_ndims > 0) H5Sget_simple_extent_dims(s_space, s_dims, NULL);
-            if (scale_mem_space != H5S_ALL && s_ndims == 1) s_dims[0] = mem_dims[0];
-            
-            SEXP scale_vals = PROTECT(read_character(scale_id, 1, s_type, s_space, s_ndims, s_dims, total, scale_mem_space, s_space));
-            
-            if (TYPEOF(scale_vals) == STRSXP) {
-              UNPROTECT(1); 
-              row_names_attr = scale_vals; 
-            } else {
-              UNPROTECT(1);  // # nocov
-            }
-          }
-          if (scale_mem_space != H5S_ALL) H5Sclose(scale_mem_space);
-          H5Sclose(s_space);
+        /* Extract the specific scale subset mapping to our row offset/count */
+        if (usable && offset != NULL && mem_dims != NULL) {
+          hsize_t s_offset[1] = { offset[0] };
+          hsize_t s_count[1]  = { mem_dims[0] };
+          H5Sselect_hyperslab(s_space, H5S_SELECT_SET, s_offset, NULL, s_count, NULL);
+          scale_mem_space = H5Screate_simple(1, s_count, NULL);
+          total = s_count[0];
         }
-        H5Tclose(s_type);
-        H5Dclose(scale_id);
+        
+        /* Safely verify the scale matches our exact row extraction count */
+        if (usable && total == (hsize_t)n_rows) {
+          hsize_t *s_dims = (hsize_t*)R_alloc(s_ndims > 0 ? s_ndims : 1, sizeof(hsize_t));
+          if (s_ndims > 0) H5Sget_simple_extent_dims(s_space, s_dims, NULL);
+          if (scale_mem_space != H5S_ALL && s_ndims == 1) s_dims[0] = mem_dims[0];
+          
+          SEXP scale_vals = PROTECT(read_character(scale_id, 1, s_type, s_space, s_ndims, s_dims, total, scale_mem_space, s_space));
+          
+          if (TYPEOF(scale_vals) == STRSXP) {
+            UNPROTECT(1); 
+            row_names_attr = scale_vals; 
+          } else {
+            UNPROTECT(1);  // # nocov
+          }
+        }
+        if (scale_mem_space != H5S_ALL) H5Sclose(scale_mem_space);
+        H5Sclose(s_space);
       }
+      H5Tclose(s_type);
     }
+    H5Dclose(scale_id);
   }
   
   setAttrib(result, R_RowNamesSymbol, row_names_attr);
@@ -321,6 +321,7 @@ SEXP read_data_frame(
   H5Tclose(mem_type_id);
   
   UNPROTECT(1);
+  if (refused) return mkChar("Failed to read its row names");
   return result;
 }
 
@@ -512,7 +513,7 @@ SEXP write_dataframe(
       calculate_chunk_dims(1, &h5_dims, total_mem_size, compress, &chunk_dims);
       apply_compression(dcpl_id, file_type_id, 1, &chunk_dims, compress);
     }
-    obj_id = H5Dcreate2(loc_id, obj_name, file_type_id, space_id, lcpl_id, dcpl_id, H5P_DEFAULT);
+    obj_id = H5Dcreate2(loc_id, obj_name, file_type_id, space_id, lcpl_id, dcpl_id, h5_dapl);
     H5Pclose(lcpl_id); H5Pclose(dcpl_id);
   }
   

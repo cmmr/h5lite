@@ -37,6 +37,10 @@ and prints a formatted summary to the R console.
 This function \strong{does not read any data} into R. It only inspects the
 metadata (names, types, dimensions) of the objects in the file, making it
 fast and memory-safe for arbitrarily large files.
+
+Links to objects in other files, and virtual datasets, are shown with the file and
+object they refer to, as \verb{<external link: file.h5, /object>}. Those files are not
+opened, unless the \code{h5lite.external} option is \code{TRUE} (see \code{\link[=h5_external]{h5_external()}}).
 }
 \examples{
 file <- tempfile(fileext = ".h5")

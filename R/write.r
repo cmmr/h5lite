@@ -171,7 +171,7 @@ h5_write <- function(data, file, name, attr = NULL, as = "auto", compress = "gzi
       "A list cannot be written as an attribute. Write it as a group, ",
       "or write each element as its own attribute.")
 
-  if (!is.null(attr) && !h5_exists(file, name))
+  if (!is.null(attr) && !in_file(file, name))
     stop("Cannot write attribute '", attr, "' to non-existent object '", name, "'.", call. = FALSE)
 
   # Prepare the 'as' map for objects and attributes. Attributes are only

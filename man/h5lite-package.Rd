@@ -18,6 +18,7 @@ the low-level details of the HDF5 C API.
 \item \strong{Simple API:} Use familiar functions like \code{\link[=h5_read]{h5_read()}} and \code{\link[=h5_write]{h5_write()}}.
 \item \strong{Automatic Handling:} Dimensions, data types, and group creation are handled automatically.
 \item \strong{Safe by Default:} Auto-selects a safe R data type for numeric data to prevent overflow.
+\item \strong{Keeps to Your File:} Files that refer to other files on your computer aren't followed there. See \code{\link[=h5_external]{h5_external()}}.
 \item \strong{Easy Installation:} The required HDF5 library is bundled with the package.
 }
 }

@@ -86,21 +86,25 @@ SEXP C_h5_typeof(SEXP filename, SEXP dset_name) {
   const char *fname = Rf_translateCharUTF8(STRING_ELT(filename, 0));
   const char *dname = Rf_translateCharUTF8(STRING_ELT(dset_name, 0));
   
-  hid_t file_id = H5Fopen(fname, H5F_ACC_RDONLY, H5P_DEFAULT);
+  hid_t file_id = open_file(fname, H5F_ACC_RDONLY);
   if (file_id < 0) error("Failed to open file: %s", fname);
   
-  hid_t dset_id = H5Dopen2(file_id, dname, H5P_DEFAULT);
-  if (dset_id < 0) { // # nocov start
+  hid_t dset_id = open_dataset(file_id, dname, NEED_NOTHING);
+  if (dset_id < 0) {
     H5Fclose(file_id);
     error("Failed to open dataset: %s", dname);
-  } // # nocov end
+  }
   
   /* First, check for a NULL dataspace, which overrides the data type.
-   * A NULL dataspace implies the dataset exists but holds no data.
+   * A NULL dataspace implies the dataset exists but holds no data. A virtual
+   * dataset can't have one, and might need other files to tell its extent.
    */
-  hid_t space_id = H5Dget_space(dset_id);
-  H5S_class_t space_class = H5Sget_simple_extent_type(space_id);
-  H5Sclose(space_id);
+  H5S_class_t space_class = H5S_SIMPLE;
+  if (!is_virtual(dset_id)) {
+    hid_t space_id = H5Dget_space(dset_id);
+    space_class = H5Sget_simple_extent_type(space_id);
+    H5Sclose(space_id);
+  }
   if (space_class == H5S_NULL) {
     H5Dclose(dset_id); H5Fclose(file_id);
     return mkString("null");
@@ -121,10 +125,10 @@ SEXP C_h5_typeof_attr(SEXP filename, SEXP obj_name, SEXP attr_name) {
   const char *oname = Rf_translateCharUTF8(STRING_ELT(obj_name, 0));
   const char *aname = Rf_translateCharUTF8(STRING_ELT(attr_name, 0));
   
-  hid_t file_id = H5Fopen(fname, H5F_ACC_RDONLY, H5P_DEFAULT);
+  hid_t file_id = open_file(fname, H5F_ACC_RDONLY);
   if (file_id < 0) error("Failed to open file: %s", fname);
   
-  hid_t attr_id = H5Aopen_by_name(file_id, oname, aname, H5P_DEFAULT, H5P_DEFAULT);
+  hid_t attr_id = open_attribute(file_id, oname, aname);
   if (attr_id < 0) { // # nocov start
     H5Fclose(file_id);
     error("Failed to open attribute: %s", aname);
@@ -152,14 +156,14 @@ SEXP C_h5_dim(SEXP filename, SEXP dset_name) {
   const char *fname = Rf_translateCharUTF8(STRING_ELT(filename, 0));
   const char *dname = Rf_translateCharUTF8(STRING_ELT(dset_name, 0));
   
-  hid_t file_id = H5Fopen(fname, H5F_ACC_RDONLY, H5P_DEFAULT);
+  hid_t file_id = open_file(fname, H5F_ACC_RDONLY);
   if (file_id < 0) error("Failed to open file: %s", fname);
   
-  hid_t dset_id = H5Dopen2(file_id, dname, H5P_DEFAULT);
-  if (dset_id < 0) { // # nocov start
+  hid_t dset_id = open_dataset(file_id, dname, NEED_EXTENT);
+  if (dset_id < 0) {
     H5Fclose(file_id);
     error("Failed to open dataset: %s", dname);
-  } // # nocov end
+  }
   
   hid_t space_id = H5Dget_space(dset_id);
   hid_t type_id  = H5Dget_type(dset_id);
@@ -210,10 +214,10 @@ SEXP C_h5_dim_attr(SEXP filename, SEXP obj_name, SEXP attr_name) {
   const char *oname = Rf_translateCharUTF8(STRING_ELT(obj_name, 0));
   const char *aname = Rf_translateCharUTF8(STRING_ELT(attr_name, 0));
   
-  hid_t file_id = H5Fopen(fname, H5F_ACC_RDONLY, H5P_DEFAULT);
+  hid_t file_id = open_file(fname, H5F_ACC_RDONLY);
   if (file_id < 0) error("Failed to open file: %s", fname);
   
-  hid_t attr_id = H5Aopen_by_name(file_id, oname, aname, H5P_DEFAULT, H5P_DEFAULT);
+  hid_t attr_id = open_attribute(file_id, oname, aname);
   if (attr_id < 0) { H5Fclose(file_id); error("Failed to open attribute: %s", aname); }
   
   hid_t space_id = H5Aget_space(attr_id);
@@ -260,32 +264,33 @@ SEXP C_h5_exists(SEXP filename, SEXP obj_name, SEXP attr_name) {
   const char *fname = Rf_translateCharUTF8(STRING_ELT(filename, 0));
   const char *oname = Rf_translateCharUTF8(STRING_ELT(obj_name, 0));
   
+  int    refused = 0;
+  htri_t result  = 0; // Default to FALSE
+  
   /* Suppress all HDF5 errors for this function.
    * If opening fails, we simply want to return FALSE.
    */
-  herr_t (*old_func)(hid_t, void*);
-  void *old_client_data;
-  H5Eget_auto(H5E_DEFAULT, &old_func, &old_client_data);
-  H5Eset_auto(H5E_DEFAULT, NULL, NULL);
+  H5E_BEGIN_TRY {
+    
+    /* Try to open the file. */
+    hid_t file_id = open_file(fname, H5F_ACC_RDONLY);
+    
+    if (file_id >= 0) { /* File is valid HDF5 */
+      if (attr_name != R_NilValue) { /* Check if the attribute exists */
+        const char *aname = Rf_translateCharUTF8(STRING_ELT(attr_name, 0));
+        refused = !check_path(file_id, oname, 1);
+        if (!refused) result = H5Aexists_by_name(file_id, oname, aname, h5_lapl);
+      }
+      else { /* Check if the link exists (dataset, group, external link, etc.) */
+        refused = !check_path(file_id, oname, 0);
+        if (!refused) result = H5Lexists(file_id, oname, h5_lapl);
+      }
+      H5Fclose(file_id);
+    }
+  } H5E_END_TRY;
   
-  htri_t result = 0; // Default to FALSE
-  
-  /* Try to open the file. */
-  hid_t file_id = H5Fopen(fname, H5F_ACC_RDONLY, H5P_DEFAULT);
-  
-  if (file_id >= 0) { /* File is valid HDF5 */
-  if (attr_name != R_NilValue) { /* Check if the attribute exists */
-  const char *aname = Rf_translateCharUTF8(STRING_ELT(attr_name, 0));
-    result = H5Aexists_by_name(file_id, oname, aname, H5P_DEFAULT);
-  }
-  else { /* Check if the link exists (dataset, group, etc.) */
-  result = H5Lexists(file_id, oname, H5P_DEFAULT);
-  }
-  H5Fclose(file_id);
-  }
-  
-  /* Restore error handler */
-  H5Eset_auto(H5E_DEFAULT, old_func, old_client_data);
+  /* What is in the other file isn't known */
+  if (refused) error("Failed to look for object: %s", oname);
   
   return ScalarLogical(result > 0);
 }
@@ -293,29 +298,22 @@ SEXP C_h5_exists(SEXP filename, SEXP obj_name, SEXP attr_name) {
 /* --- HELPER: Check object type --- */
 static int check_obj_type(const char *fname, const char *oname, H5O_type_t check_type) {
   
-  hid_t file_id = H5Fopen(fname, H5F_ACC_RDONLY, H5P_DEFAULT);
+  hid_t file_id = open_file(fname, H5F_ACC_RDONLY);
   if (file_id < 0) return 0;
   
   int result = 0;
   
   // Suppress errors for H5Oget_info_by_name
-  herr_t (*old_func)(hid_t, void*);
-  void *old_client_data;
-  H5Eget_auto(H5E_DEFAULT, &old_func, &old_client_data);
-  H5Eset_auto(H5E_DEFAULT, NULL, NULL);
+  H5E_BEGIN_TRY {
+    H5O_info_t oinfo;
+    /* HDF5 1.12.0 API: H5O_INFO_BASIC is faster if we only need the type */
+    if (check_path(file_id, oname, 1) &&
+        H5Oget_info_by_name(file_id, oname, &oinfo, H5O_INFO_BASIC, h5_lapl) >= 0)
+      result = (oinfo.type == check_type);
+  } H5E_END_TRY;
   
-  H5O_info_t oinfo;
-  /* HDF5 1.12.0 API: H5O_INFO_BASIC is faster if we only need the type */
-  herr_t status = H5Oget_info_by_name(file_id, oname, &oinfo, H5O_INFO_BASIC, H5P_DEFAULT);
-  
-  // Restore error handler
-  H5Eset_auto(H5E_DEFAULT, old_func, old_client_data);
-  
-  if (status >= 0) {
-    if (oinfo.type == check_type) {
-      result = 1;
-    }
-  }
+  /* A link to another file is neither a group nor a dataset, here */
+  forget_refusal();
   
   H5Fclose(file_id);
   return result;
@@ -348,22 +346,23 @@ SEXP C_h5_names(SEXP filename, SEXP dset_name, SEXP attr_name ) {
   const char *fname = Rf_translateCharUTF8(STRING_ELT(filename, 0));
   const char *dname = Rf_translateCharUTF8(STRING_ELT(dset_name, 0));
   
-  hid_t file_id = H5Fopen(fname, H5F_ACC_RDONLY, H5P_DEFAULT);
+  hid_t file_id = open_file(fname, H5F_ACC_RDONLY);
   if (file_id < 0) error("Failed to open file: %s", fname);
   
   hid_t loc_id;
   hid_t type_id;
   int is_dataset = 0;
+  int refused    = 0;
   
   /* --- 1. Open Object (Dataset or Attribute) --- */
   if (attr_name != R_NilValue) {
     const char *aname = Rf_translateCharUTF8(STRING_ELT(attr_name, 0));
-    loc_id = H5Aopen_by_name(file_id, dname, aname, H5P_DEFAULT, H5P_DEFAULT);
+    loc_id = open_attribute(file_id, dname, aname);
     if (loc_id < 0) { H5Fclose(file_id); error("Failed to open attribute: %s", aname); }
     type_id = H5Aget_type(loc_id);
     is_dataset = 0; /* Attributes cannot have Dimension Scales */
   } else {
-    loc_id = H5Dopen2(file_id, dname, H5P_DEFAULT);
+    loc_id = open_dataset(file_id, dname, NEED_EXTENT);
     if (loc_id < 0) { H5Fclose(file_id); error("Failed to open dataset: %s", dname); }
     type_id = H5Dget_type(loc_id);
     is_dataset = 1;
@@ -404,36 +403,33 @@ SEXP C_h5_names(SEXP filename, SEXP dset_name, SEXP attr_name ) {
       unsigned int dim_idx = (rank == 1) ? 0 : 1;
       
       /* Check if there are any scales attached to this dimension */
-      if (H5DSget_num_scales(loc_id, dim_idx) > 0) {
+      hid_t scale_id;
+      if (scale_rank(loc_id) == rank && open_scales(loc_id, (int)dim_idx, &scale_id, 1) == 1) {
         
-        scale_visitor_t vis_data = { -1, 0 };
-        H5DSiterate_scales(loc_id, dim_idx, NULL, visitor_find_scale, &vis_data);
+        hid_t s_type = H5Dget_type(scale_id);
+        refused = !check_dataset(scale_id, dname, NEED_VALUES);
         
-        if (vis_data.found && vis_data.scale_id >= 0) {
-          hid_t scale_id = vis_data.scale_id;
-          hid_t s_type   = H5Dget_type(scale_id);
+        /* Only use String scales for names */
+        if (!refused && H5Tget_class(s_type) == H5T_STRING) {
+          hid_t s_space = H5Dget_space(scale_id);
+          int s_rank    = H5Sget_simple_extent_ndims(s_space);
+          hsize_t *s_dims = (hsize_t *)R_alloc(s_rank > 0 ? s_rank : 1, sizeof(hsize_t));
+          if (s_rank > 0) H5Sget_simple_extent_dims(s_space, s_dims, NULL);
           
-          /* Only use String scales for names */
-          if (H5Tget_class(s_type) == H5T_STRING) {
-            hid_t s_space = H5Dget_space(scale_id);
-            int s_rank    = H5Sget_simple_extent_ndims(s_space);
-            hsize_t *s_dims = (hsize_t *)R_alloc(s_rank > 0 ? s_rank : 1, sizeof(hsize_t));
-            if (s_rank > 0) H5Sget_simple_extent_dims(s_space, s_dims, NULL);
-            
-            hsize_t total = 1;
-            for(int k=0; k<s_rank; k++) total *= s_dims[k];
-            
-            result = read_character(scale_id, 1, s_type, s_space, s_rank, s_dims, total, H5S_ALL, H5S_ALL);
-            
-            /* read_character returns an unprotected SEXP, so protect it */
-            if (result != R_NilValue) PROTECT(result);
-            
-            H5Sclose(s_space);
-          }
+          hsize_t total;
+          if (!count_elements(s_rank, s_dims, H5Tget_size(s_type), &total))
+            error("Names are too large to read: %s", dname);
           
-          H5Tclose(s_type);
-          H5Dclose(scale_id);
+          result = read_character(scale_id, 1, s_type, s_space, s_rank, s_dims, total, H5S_ALL, H5S_ALL);
+          
+          /* read_character returns an unprotected SEXP, so protect it */
+          if (result != R_NilValue) PROTECT(result);
+          
+          H5Sclose(s_space);
         }
+        
+        H5Tclose(s_type);
+        H5Dclose(scale_id);
       }
     }
   }
@@ -445,7 +441,9 @@ SEXP C_h5_names(SEXP filename, SEXP dset_name, SEXP attr_name ) {
   H5Fclose(file_id);
   
   /* --- Return --- */
+  if (refused) error("Failed to read names of dataset: %s", dname);
   if (result != R_NilValue) UNPROTECT(1);
+  if (TYPEOF(result) == CHARSXP) error("Error reading names of dataset '%s'\n%s", dname, CHAR(result));
   return result;
 }
 
@@ -474,10 +472,10 @@ SEXP C_h5_attr_names(SEXP filename, SEXP obj_name) {
   const char *fname = Rf_translateCharUTF8(STRING_ELT(filename, 0));
   const char *oname = Rf_translateCharUTF8(STRING_ELT(obj_name, 0));
   
-  hid_t file_id = H5Fopen(fname, H5F_ACC_RDONLY, H5P_DEFAULT);
+  hid_t file_id = open_file(fname, H5F_ACC_RDONLY);
   if (file_id < 0) error("Failed to open file: %s", fname);
   
-  hid_t obj_id = H5Oopen(file_id, oname, H5P_DEFAULT);
+  hid_t obj_id = open_object(file_id, oname);
   if (obj_id < 0) { H5Fclose(file_id); error("Failed to open object: %s", oname); }
   
   /* Get the number of attributes on the object. */

@@ -160,6 +160,10 @@ h5_dim <- function (file, name, attr = NULL) {
 #'     if that attribute exists on the specified object `name`.
 #' }
 #'
+#' A link to another file exists, but `h5lite` doesn't look in that file unless
+#' allowed to, so this returns `FALSE` for an attribute of what the link leads to,
+#' and for anything in it. See [h5_external()].
+#'
 #' @param file Path to the file.
 #' @param name The full path of the object to check (e.g., `"/data/matrix"`).
 #'   Defaults to `"/"` to test file validity.
@@ -385,7 +389,7 @@ h5_length <- function (file, name, attr = NULL) {
   if (!file.exists(file)) stop("File '", file, "' does not exist.", call. = FALSE)
 
   # A missing object or attribute has no length
-  if (!h5_exists(file, name, attr)) return(NA_integer_)
+  if (!in_file(file, name, attr)) return(NA_integer_)
 
   if (h5_is_group(file, name, attr))
     return(as.double(length(h5_ls(file, name, recursive = FALSE))))

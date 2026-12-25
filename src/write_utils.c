@@ -198,25 +198,10 @@ void apply_compression(hid_t dcpl_id, hid_t type_id, int rank, hsize_t *chunk_di
  */
 hid_t open_or_create_file(const char *fname) {
   hid_t file_id = -1;
-  /* Suppress HDF5's auto error printing for H5Fis_hdf5.
-   * It will (correctly) error if the file doesn't exist,
-   * but we don't want to show that stack trace to the user.
-   */
-  herr_t (*old_func)(hid_t, void*);
-  void *old_client_data;
-  /* Save old error handler */
-  H5Eget_auto(H5E_DEFAULT, &old_func, &old_client_data);
-  /* Turn off error handling so H5Fis_hdf5 doesn't print an error if the file doesn't exist. */
-  H5Eset_auto(H5E_DEFAULT, NULL, NULL);
   
-  htri_t is_hdf5 = H5Fis_hdf5(fname);
-  
-  /* Restore error handler */
-  H5Eset_auto(H5E_DEFAULT, old_func, old_client_data);
-  
-  if (is_hdf5 > 0) {
+  if (is_hdf5_file(fname)) {
     /* File exists and is a valid HDF5 file, open it. */
-    file_id = H5Fopen(fname, H5F_ACC_RDWR, H5P_DEFAULT);
+    file_id = open_file(fname, H5F_ACC_RDWR);
   }
   else {
     /* File is not a valid HDF5 file. Check if it exists at all. */
@@ -230,7 +215,7 @@ hid_t open_or_create_file(const char *fname) {
     hid_t fcpl_id = H5Pcreate(H5P_FILE_CREATE);
     H5Pset_link_creation_order(fcpl_id, H5P_CRT_ORDER_TRACKED | H5P_CRT_ORDER_INDEXED);
     H5Pset_attr_creation_order(fcpl_id, H5P_CRT_ORDER_TRACKED | H5P_CRT_ORDER_INDEXED);
-    file_id = H5Fcreate(fname, H5F_ACC_EXCL, fcpl_id, H5P_DEFAULT);
+    file_id = create_file(fname, fcpl_id);
     H5Pclose(fcpl_id);
   }
   
@@ -271,8 +256,8 @@ void create_parent_groups(hid_t file_id, const char *path) {
       if (path[i] != '/' || path[i - 1] == '/') continue;
       memcpy(part, path, i);
       part[i] = '\0';
-      if (H5Lexists(file_id, part, H5P_DEFAULT) <= 0) {
-        hid_t group_id = H5Gcreate2(file_id, part, lcpl_id, gcpl_id, H5P_DEFAULT);
+      if (H5Lexists(file_id, part, h5_lapl) <= 0) {
+        hid_t group_id = H5Gcreate2(file_id, part, lcpl_id, gcpl_id, h5_gapl);
         if (group_id >= 0) H5Gclose(group_id);
       }
     }
@@ -331,13 +316,14 @@ herr_t handle_overwrite(hid_t file_id, const char *name) {
   int    in_use      = 0;
 
   H5E_BEGIN_TRY {
-    link_exists = H5Lexists(file_id, name, H5P_DEFAULT);
+    link_exists = H5Lexists(file_id, name, h5_lapl);
     if (link_exists > 0) {
-      hid_t dset_id = H5Dopen2(file_id, name, H5P_DEFAULT);
+      hid_t dset_id = open_dataset(file_id, name, NEED_NOTHING);
       if (dset_id >= 0) {
-        in_use = H5DSis_scale(dset_id) > 0 && scale_ref_count(dset_id) > 0;
+        in_use = is_scale(dset_id) && scale_ref_count(dset_id) > 0;
         H5Dclose(dset_id);
       }
+      forget_refusal(); /* An external link is replaced, not what it leads to */
     }
   } H5E_END_TRY;
 
@@ -346,7 +332,7 @@ herr_t handle_overwrite(hid_t file_id, const char *name) {
 
   char aside[1024];
   free_link_name(file_id, name, aside, sizeof(aside));
-  return H5Lmove(file_id, name, file_id, aside, H5P_DEFAULT, H5P_DEFAULT);
+  return H5Lmove(file_id, name, file_id, aside, H5P_DEFAULT, h5_lapl);
 }
 
 /*

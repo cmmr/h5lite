@@ -15,9 +15,7 @@ SEXP C_h5_create_group(SEXP filename, SEXP group_name) {
    * file for writing (it may be read-only).
    */
   if (strcmp(gname, "/") == 0) {
-    htri_t is_hdf5 = -1;
-    H5E_BEGIN_TRY { is_hdf5 = H5Fis_hdf5(fname); } H5E_END_TRY;
-    if (is_hdf5 > 0) return R_NilValue;
+    if (is_hdf5_file(fname)) return R_NilValue;
 
     hid_t file_id = open_or_create_file(fname);
     if (file_id >= 0) H5Fclose(file_id);
@@ -25,6 +23,10 @@ SEXP C_h5_create_group(SEXP filename, SEXP group_name) {
   }
 
   hid_t file_id = open_or_create_file(fname);
+  if (!check_path(file_id, gname, 1)) {
+    H5Fclose(file_id);
+    error("Failed to create group: %s", gname);
+  }
 
   /* Create any missing parents first, so they too track creation order */
   create_parent_groups(file_id, gname);
@@ -45,7 +47,7 @@ SEXP C_h5_create_group(SEXP filename, SEXP group_name) {
   H5Eset_auto(H5E_DEFAULT, NULL, NULL);
 
   /* Try to create the group */
-  hid_t group_id = H5Gcreate2(file_id, gname, lcpl_id, gcpl_id, H5P_DEFAULT);
+  hid_t group_id = H5Gcreate2(file_id, gname, lcpl_id, gcpl_id, h5_gapl);
 
   /* Restore original error handler immediately */
   H5Eset_auto(H5E_DEFAULT, old_func, old_client_data);
@@ -58,7 +60,7 @@ SEXP C_h5_create_group(SEXP filename, SEXP group_name) {
     
     /* Suppress errors for the check as well */
     H5Eset_auto(H5E_DEFAULT, NULL, NULL);
-    hid_t check_id = H5Gopen2(file_id, gname, H5P_DEFAULT);
+    hid_t check_id = H5Gopen2(file_id, gname, h5_gapl);
     H5Eset_auto(H5E_DEFAULT, old_func, old_client_data);
     
     if (check_id >= 0) {
@@ -83,29 +85,15 @@ SEXP C_h5_create_group(SEXP filename, SEXP group_name) {
 #define MAX_SCALES_PER_DIM 64
 
 typedef struct {
-  hid_t ids[MAX_SCALES_PER_DIM];
-  int   n;
-} scale_list_t;
-
-typedef struct {
   char  **paths;
   size_t  n, cap;
   const char *prefix;
 } path_list_t;
 
-/* H5DSiterate_scales callback: keeps every scale attached to one dimension. */
-static herr_t collect_scales(hid_t dset, unsigned dim, hid_t scale, void *op_data) {
-  scale_list_t *list = (scale_list_t *)op_data;
-  if (list->n >= MAX_SCALES_PER_DIM) return 1;
-  H5Iinc_ref(scale); /* Keep the ID valid after the callback returns */
-  list->ids[list->n++] = scale;
-  return 0;
-}
-
-/* H5Ovisit callback: records the full path of every dataset below a group. */
-static herr_t collect_datasets(hid_t obj, const char *name, const H5O_info_t *info, void *op_data) {
+/* walk_file() callback: records the full path of every dataset below a group. */
+static int collect_datasets(hid_t obj_id, size_t i, void *op_data) {
   path_list_t *list = (path_list_t *)op_data;
-  if (info->type != H5O_TYPE_DATASET) return 0;
+  if (obj_id < 0 || H5Iget_type(obj_id) != H5I_DATASET) return 0;
 
   if (list->n == list->cap) {
     size_t cap  = list->cap ? list->cap * 2 : 16;
@@ -115,10 +103,8 @@ static herr_t collect_datasets(hid_t obj, const char *name, const H5O_info_t *in
     list->cap   = cap;
   }
 
-  size_t len  = strlen(list->prefix) + strlen(name) + 2;
-  char  *path = (char *)malloc(len);
+  char *path = walked_path(i, list->prefix);
   if (!path) return -1;
-  snprintf(path, len, "%s/%s", list->prefix, name);
   list->paths[list->n++] = path;
   return 0;
 }
@@ -131,23 +117,13 @@ static void free_path_list(path_list_t *list) {
 /* Lists every dataset inside the group `group` (an absolute path). */
 static path_list_t list_datasets(hid_t file_id, const char *group) {
   path_list_t list = { NULL, 0, 0, strcmp(group, "/") == 0 ? "" : group };
-  hid_t group_id = H5Gopen2(file_id, group, H5P_DEFAULT);
+  hid_t group_id = open_object(file_id, group);
   if (group_id >= 0) {
-    H5Ovisit(group_id, H5_INDEX_NAME, H5_ITER_NATIVE, collect_datasets, &list, H5O_INFO_BASIC);
-    H5Gclose(group_id);
+    walk_file(group_id, collect_datasets, &list);
+    free_walk();
+    H5Oclose(group_id);
   }
   return list;
-}
-
-/* Number of datasets a dimension scale is attached to. */
-int scale_ref_count(hid_t scale_id) {
-  if (H5Aexists(scale_id, "REFERENCE_LIST") <= 0) return 0;
-  hid_t attr_id  = H5Aopen(scale_id, "REFERENCE_LIST", H5P_DEFAULT);
-  hid_t space_id = H5Aget_space(attr_id);
-  int   n        = (int)H5Sget_simple_extent_npoints(space_id);
-  H5Sclose(space_id);
-  H5Aclose(attr_id);
-  return n;
 }
 
 /* The absolute path of an object, or NULL. The caller frees the result. */
@@ -159,15 +135,22 @@ static char *object_path(hid_t obj_id) {
   return path;
 }
 
+/* The number of dimensions of a dataset, or 0 if it has no scales, or its record
+ * of them isn't one that the H5DS functions can be given. */
+static int attached_rank(hid_t dset_id) {
+  hid_t space_id = H5Dget_space(dset_id);
+  int   rank     = H5Sget_simple_extent_ndims(space_id);
+  H5Sclose(space_id);
+  return (rank > 0 && scale_rank(dset_id) == rank && has_sound_class(dset_id)) ? rank : 0;
+}
+
 /* Detaches the scale `scale_id` from every dataset in the file that uses it. */
 static void detach_everywhere(hid_t file_id, hid_t scale_id) {
   path_list_t all = list_datasets(file_id, "/");
   for (size_t i = 0; i < all.n && scale_ref_count(scale_id) > 0; i++) {
-    hid_t dset_id = H5Dopen2(file_id, all.paths[i], H5P_DEFAULT);
+    hid_t dset_id = open_dataset(file_id, all.paths[i], NEED_EXTENT);
     if (dset_id < 0) continue;
-    hid_t space_id = H5Dget_space(dset_id);
-    int   rank     = H5Sget_simple_extent_ndims(space_id);
-    H5Sclose(space_id);
+    int rank = attached_rank(dset_id);
     for (int d = 0; d < rank; d++)
       if (H5DSis_attached(dset_id, scale_id, (unsigned)d) > 0)
         H5DSdetach_scale(dset_id, scale_id, (unsigned)d);
@@ -184,34 +167,31 @@ static void detach_everywhere(hid_t file_id, hid_t scale_id) {
  * `detach_if_scale`), it is detached from the datasets it labels.
  */
 static void release_scales(hid_t file_id, const char *path, int detach_if_scale) {
-  hid_t dset_id = H5Dopen2(file_id, path, H5P_DEFAULT);
+  hid_t dset_id = open_dataset(file_id, path, NEED_EXTENT);
+  forget_refusal();
   if (dset_id < 0) return; /* Already deleted along with another dataset */
 
-  if (detach_if_scale && H5DSis_scale(dset_id) > 0 && scale_ref_count(dset_id) > 0)
+  if (detach_if_scale && is_scale(dset_id) && scale_ref_count(dset_id) > 0)
     detach_everywhere(file_id, dset_id);
 
   char  *own   = object_path(dset_id);
   size_t n_own = own ? strlen(own) : 0;
-
-  hid_t space_id = H5Dget_space(dset_id);
-  int   rank     = H5Sget_simple_extent_ndims(space_id);
-  H5Sclose(space_id);
+  int    rank  = attached_rank(dset_id);
 
   for (int d = 0; d < rank; d++) {
-    scale_list_t list = { {0}, 0 };
-    if (H5DSget_num_scales(dset_id, (unsigned)d) > 0)
-      H5DSiterate_scales(dset_id, (unsigned)d, NULL, collect_scales, &list);
+    hid_t scale_ids[MAX_SCALES_PER_DIM];
+    int   n_scales = open_scales(dset_id, d, scale_ids, MAX_SCALES_PER_DIM);
 
-    for (int k = 0; k < list.n; k++) {
-      hid_t scale_id = list.ids[k];
-      H5DSdetach_scale(dset_id, scale_id, (unsigned)d);
+    for (int k = 0; k < n_scales; k++) {
+      hid_t scale_id = scale_ids[k];
+      if (is_scale(scale_id) && scale_ref_count(scale_id) > 0) H5DSdetach_scale(dset_id, scale_id, (unsigned)d);
       char *scale_path = (own && scale_ref_count(scale_id) == 0) ? object_path(scale_id) : NULL;
       if (scale_path && !(strncmp(scale_path, own, n_own) == 0 && scale_path[n_own] == '_')) {
         free(scale_path);
         scale_path = NULL;
       }
       H5Dclose(scale_id);
-      if (scale_path) { H5Ldelete(file_id, scale_path, H5P_DEFAULT); free(scale_path); }
+      if (scale_path) { H5Ldelete(file_id, scale_path, h5_lapl); free(scale_path); }
     }
   }
   free(own);
@@ -227,14 +207,15 @@ herr_t delete_object(hid_t file_id, const char *name) {
 
   H5E_BEGIN_TRY {
     H5O_info_t info;
-    if (H5Oget_info_by_name(file_id, name, &info, H5O_INFO_BASIC, H5P_DEFAULT) >= 0) {
+    if (check_path(file_id, name, 1) &&
+        H5Oget_info_by_name(file_id, name, &info, H5O_INFO_BASIC, h5_lapl) >= 0) {
       if (info.type == H5O_TYPE_DATASET) {
         release_scales(file_id, name, 1);
       }
       else if (info.type == H5O_TYPE_GROUP) {
         /* Ordinary datasets first, which removes most scales without scanning
          * the file; then any scale here that still labels a dataset elsewhere. */
-        hid_t   group_id = H5Gopen2(file_id, name, H5P_DEFAULT);
+        hid_t   group_id = H5Gopen2(file_id, name, h5_gapl);
         char   *gpath    = (group_id >= 0) ? object_path(group_id) : NULL;
         if (group_id >= 0) H5Gclose(group_id);
         if (gpath) {
@@ -247,15 +228,16 @@ herr_t delete_object(hid_t file_id, const char *name) {
       }
     }
   } H5E_END_TRY;
+  forget_refusal(); /* An external link is deleted, not what it leads to */
 
-  return H5Ldelete(file_id, name, H5P_DEFAULT);
+  return H5Ldelete(file_id, name, h5_lapl);
 }
 
 /* Writes into `out` the first of `base`, `base_2`, `base_3`, ... that is not yet a link. */
 void free_link_name(hid_t loc_id, const char *base, char *out, size_t size) {
   snprintf(out, size, "%s", base);
   H5E_BEGIN_TRY {
-    for (int k = 2; H5Lexists(loc_id, out, H5P_DEFAULT) > 0; k++)
+    for (int k = 2; H5Lexists(loc_id, out, h5_lapl) > 0; k++)
       snprintf(out, size, "%s_%d", base, k);
   } H5E_END_TRY;
 }
@@ -273,33 +255,36 @@ SEXP C_h5_move(SEXP filename, SEXP from_name, SEXP to_name) {
   const char *dest  = Rf_translateCharUTF8(STRING_ELT(to_name, 0));
   size_t      n_src = strlen(src);
 
-  hid_t file_id = H5Fopen(fname, H5F_ACC_RDWR, H5P_DEFAULT);
+  hid_t file_id = open_file(fname, H5F_ACC_RDWR);
   if (file_id < 0) error("Failed to open file: %s", fname);
+
+  if (!check_path(file_id, src, 0) || !check_path(file_id, dest, 0)) {
+    H5Fclose(file_id);
+    error("Failed to move/rename object from '%s' to '%s'", src, dest);
+  }
 
   /* Find the scales that label only this dataset and are named after it */
   char *scales[H5S_MAX_RANK * MAX_SCALES_PER_DIM];
   int   n_scales = 0;
 
   H5E_BEGIN_TRY {
-    hid_t dset_id = H5Dopen2(file_id, src, H5P_DEFAULT);
+    hid_t dset_id = open_dataset(file_id, src, NEED_EXTENT);
     if (dset_id >= 0) {
-      hid_t space_id = H5Dget_space(dset_id);
-      int   rank     = H5Sget_simple_extent_ndims(space_id);
-      H5Sclose(space_id);
+      int rank = attached_rank(dset_id);
       for (int d = 0; d < rank; d++) {
-        scale_list_t list = { {0}, 0 };
-        if (H5DSget_num_scales(dset_id, (unsigned)d) > 0)
-          H5DSiterate_scales(dset_id, (unsigned)d, NULL, collect_scales, &list);
-        for (int k = 0; k < list.n; k++) {
-          char *path = (scale_ref_count(list.ids[k]) == 1) ? object_path(list.ids[k]) : NULL;
+        hid_t scale_ids[MAX_SCALES_PER_DIM];
+        int   n = open_scales(dset_id, d, scale_ids, MAX_SCALES_PER_DIM);
+        for (int k = 0; k < n; k++) {
+          char *path = (scale_ref_count(scale_ids[k]) == 1) ? object_path(scale_ids[k]) : NULL;
           if (path && strncmp(path, src, n_src) == 0 && path[n_src] == '_') { scales[n_scales++] = path; }
           else                                                               { free(path); }
-          H5Dclose(list.ids[k]);
+          H5Dclose(scale_ids[k]);
         }
       }
       H5Dclose(dset_id);
     }
   } H5E_END_TRY;
+  forget_refusal(); /* An external link is moved, not what it leads to */
 
   /* Create Link Creation Property List to auto-create parent groups for destination */
   hid_t lcpl_id = H5Pcreate(H5P_LINK_CREATE);
@@ -307,7 +292,7 @@ SEXP C_h5_move(SEXP filename, SEXP from_name, SEXP to_name) {
   H5Pset_char_encoding(lcpl_id, H5T_CSET_UTF8);
 
   create_parent_groups(file_id, dest);
-  herr_t status = H5Lmove(file_id, src, file_id, dest, lcpl_id, H5P_DEFAULT);
+  herr_t status = H5Lmove(file_id, src, file_id, dest, lcpl_id, h5_lapl);
 
   /* Rename "<from>_names" to "<to>_names", etc., unless that name is taken */
   for (int i = 0; i < n_scales; i++) {
@@ -317,8 +302,8 @@ SEXP C_h5_move(SEXP filename, SEXP from_name, SEXP to_name) {
       if (new_path) {
         snprintf(new_path, len, "%s%s", dest, scales[i] + n_src);
         H5E_BEGIN_TRY {
-          if (H5Lexists(file_id, new_path, H5P_DEFAULT) <= 0)
-            H5Lmove(file_id, scales[i], file_id, new_path, lcpl_id, H5P_DEFAULT);
+          if (H5Lexists(file_id, new_path, h5_lapl) <= 0)
+            H5Lmove(file_id, scales[i], file_id, new_path, lcpl_id, h5_lapl);
         } H5E_END_TRY;
         free(new_path);
       }
@@ -342,8 +327,10 @@ SEXP C_h5_delete(SEXP filename, SEXP name) {
   const char *fname = Rf_translateCharUTF8(STRING_ELT(filename, 0));
   const char *obj   = Rf_translateCharUTF8(STRING_ELT(name, 0));
 
-  hid_t file_id = H5Fopen(fname, H5F_ACC_RDWR, H5P_DEFAULT);
+  hid_t file_id = open_file(fname, H5F_ACC_RDWR);
   if (file_id < 0) error("Failed to open file: %s", fname);
+
+  if (!check_path(file_id, obj, 0)) { H5Fclose(file_id); error("Failed to delete object: %s", obj); }
 
   herr_t status = delete_object(file_id, obj);
 
@@ -363,10 +350,10 @@ SEXP C_h5_delete_attr(SEXP filename, SEXP obj_name, SEXP attr_name) {
   const char *oname = Rf_translateCharUTF8(STRING_ELT(obj_name, 0));
   const char *aname = Rf_translateCharUTF8(STRING_ELT(attr_name, 0));
   
-  hid_t file_id = H5Fopen(fname, H5F_ACC_RDWR, H5P_DEFAULT);
+  hid_t file_id = open_file(fname, H5F_ACC_RDWR);
   if (file_id < 0) error("Failed to open file: %s", fname);
   
-  hid_t obj_id = H5Oopen(file_id, oname, H5P_DEFAULT);
+  hid_t obj_id = open_object(file_id, oname);
   if (obj_id < 0) { H5Fclose(file_id); error("Failed to open object: %s", oname); }
   
   herr_t status = H5Adelete(obj_id, aname);
