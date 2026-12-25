@@ -3,6 +3,14 @@
 filter_state <- new.env(parent = emptyenv())
 
 .onLoad <- function(libname, pkgname) { # nocov start
+    # HDF5 reads these as it starts, which the first call into it does. They can
+    # have it load a plugin, or fail in a way that crashes R. h5lite uses neither.
+    vars <- c("HDF5_DRIVER", "HDF5_DRIVER_CONFIG", "HDF5_VOL_CONNECTOR")
+    env  <- Sys.getenv(vars, unset = NA)
+    env  <- env[!is.na(env)]
+    Sys.unsetenv(names(env))
+    on.exit(if (length(env) > 0) do.call(Sys.setenv, as.list(env)))
+
     # Register the compression plugins once per session
     .Call("C_register_hdf5_filters", PACKAGE = "h5lite")
     filter_state$destroyed <- FALSE

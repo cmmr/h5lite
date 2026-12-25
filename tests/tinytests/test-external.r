@@ -420,9 +420,11 @@ local({
       expect_equal(run(env, read(x)), "h5lite_external_error", info = x)
 
     # Drivers that read more than one file, and one that puts the file in memory
-    for (driver in c("split", "multi", "family", "core", "splitter"))
+    for (driver in c("split", "multi", "family", "core", "splitter", "nonsense"))
       expect_equal(run(paste0("HDF5_DRIVER=", driver), read("/ok/ints")), "integer", info = driver)
-    expect_equal(run("HDF5_VOL_CONNECTOR=pass_through", read("/ok/ints")), "integer")
+    for (vol in c("pass_through", "nonsense"))
+      expect_equal(run(paste0("HDF5_VOL_CONNECTOR=", vol), read("/ok/ints")), "integer", info = vol)
+    expect_equal(run("HDF5_DRIVER=family", "cat(Sys.getenv('HDF5_DRIVER'))"), "family")
 
     expect_equal(opened(), character(0))
 
