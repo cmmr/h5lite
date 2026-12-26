@@ -7,7 +7,7 @@
 
     <a class="navbar-brand me-2" href="../index.html">h5lite</a>
 
-    <small class="nav-text text-muted me-auto" data-bs-toggle="tooltip" data-bs-placement="bottom" title="">2.2.0.1</small>
+    <small class="nav-text text-muted me-auto" data-bs-toggle="tooltip" data-bs-placement="bottom" title="">2.2.0.2</small>
 
 
     <button class="navbar-toggler" type="button" data-bs-toggle="collapse" data-bs-target="#navbar" aria-controls="navbar" aria-expanded="false" aria-label="Toggle navigation">
@@ -51,6 +51,19 @@
       <small>Source: <a href="https://github.com/cmmr/h5lite/blob/master/NEWS.md" class="external-link"><code>NEWS.md</code></a></small>
     </div>
 
+    <div class="section level2">
+<h2 class="pkg-version" data-toc-text="2.2.0.2" id="h5lite-2202">h5lite 2.2.0.2<a class="anchor" aria-label="anchor" href="#h5lite-2202"></a></h2>
+<ul><li>
+<strong>Files that refer to other files are no longer followed.</strong> An HDF5 file can name any other file as the place of some of its contents: external links, external storage, and virtual datasets. h5lite read whatever they named, so a file from someone else could show them any file that R can read. Writes and deletions went through external links too. Now that is an error, of class <code>h5lite_external_error</code>, and the other file isn’t opened. If you use such files, <code>options(h5lite.external = TRUE)</code> allows it again. Self-contained files read as before, including virtual datasets with all of their sources in the same file.</li>
+<li>New <code><a href="../reference/h5_external.html">h5_external()</a></code> lists everything in a file that refers to other files, without opening them. Use it to refuse such files.</li>
+<li>
+<code><a href="../reference/h5_str.html">h5_str()</a></code> shows where external links and virtual datasets lead.</li>
+<li>HDF5 no longer loads filter plugins from <code>HDF5_PLUGIN_PATH</code>, unless <code>options(h5lite.plugins = TRUE)</code> is set. A dataset with an unknown filter, or any file that isn’t HDF5, had it load every library there. SZ3 datasets therefore need this option now.</li>
+<li>The <code>HDF5_DRIVER</code> and <code>HDF5_VOL_CONNECTOR</code> environment variables no longer affect how files are opened.</li>
+<li>Fixed crashes and memory corruption from damaged or malicious files: <code><a href="../reference/h5_ls.html">h5_ls()</a></code>, <code><a href="../reference/h5_read.html">h5_read()</a></code> and others used HDF5’s dimension scale functions on attributes of the wrong type or size, <code><a href="../reference/h5_ls.html">h5_ls()</a></code> overflowed the C stack on deeply nested groups, and <code><a href="../reference/h5_read.html">h5_read()</a></code> could miscount the elements of a dataset with impossible dimensions.</li>
+<li>
+<code><a href="../reference/h5_str.html">h5_str()</a></code> no longer descends into a group that contains itself.</li>
+</ul></div>
     <div class="section level2">
 <h2 class="pkg-version" data-toc-text="2.2.0.1" id="h5lite-2201">h5lite 2.2.0.1<a class="anchor" aria-label="anchor" href="#h5lite-2201"></a></h2>
 <ul><li>Requires hdf5lib 2.2.0.1 or later, so everything listed under “With hdf5lib 2.2.0.1” for h5lite 2.2.0.0 now always applies: <code><a href="../reference/h5_threads.html">h5_threads()</a></code> takes effect, Blosc2 datasets use the new parameter layout (which <code>h5py</code> with <code>hdf5plugin</code> reads and appends to), <code>"blosc2-zfp-..."</code> handles any chunk shape, Blosc2 compresses after <code>int_packing</code> and <code>float_rounding</code>, <code>"snappy"</code> uses snappy-cuda’s format, and SZ3 datasets are readable with an SZ3 plugin.</li>

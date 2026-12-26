@@ -42,6 +42,10 @@ paths are relative to the root of the file. If `name` is another group,
 the paths are relative to that group (unless `full.names = TRUE`, which
 returns absolute paths such as `"/group/dataset"`).
 
+Soft links, and links to other files (see
+[`h5_external()`](https://cmmr.github.io/h5lite/reference/h5_external.md)),
+are only included with `recursive = FALSE`.
+
 Names are in the order [`sort()`](https://rdrr.io/r/base/sort.html) puts
 them, which depends on the locale.
 [`h5_read()`](https://cmmr.github.io/h5lite/reference/h5_read.md)

@@ -7,7 +7,7 @@
 
     <a class="navbar-brand me-2" href="../index.html">h5lite</a>
 
-    <small class="nav-text text-muted me-auto" data-bs-toggle="tooltip" data-bs-placement="bottom" title="">2.2.0.1</small>
+    <small class="nav-text text-muted me-auto" data-bs-toggle="tooltip" data-bs-placement="bottom" title="">2.2.0.2</small>
 
 
     <button class="navbar-toggler" type="button" data-bs-toggle="collapse" data-bs-target="#navbar" aria-controls="navbar" aria-expanded="false" aria-label="Toggle navigation">
@@ -98,7 +98,10 @@ the function checks if <code>file</code> is a valid, readable HDF5 file.</p></li
 and <code>attr</code> is <code>NULL</code>, the function checks if the specific object exists.</p></li>
 <li><p><strong>Testing for an Attribute:</strong> If <code>attr</code> is provided, the function checks
 if that attribute exists on the specified object <code>name</code>.</p></li>
-</ul></div>
+</ul><p>A link to another file exists, but <code>h5lite</code> doesn't look in that file unless
+allowed to, so this returns <code>FALSE</code> for an attribute of what the link leads to,
+and for anything in it. See <code><a href="h5_external.html">h5_external()</a></code>.</p>
+    </div>
     <div class="section level2">
     <h2 id="see-also">See also<a class="anchor" aria-label="anchor" href="#see-also"></a></h2>
     <div class="dont-index"><p><code><a href="h5_is_group.html">h5_is_group()</a></code>, <code><a href="h5_is_dataset.html">h5_is_dataset()</a></code></p></div>

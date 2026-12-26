@@ -26,7 +26,7 @@
 
     <a class="navbar-brand me-2" href="../index.html">h5lite</a>
 
-    <small class="nav-text text-muted me-auto" data-bs-toggle="tooltip" data-bs-placement="bottom" title="">2.2.0.1</small>
+    <small class="nav-text text-muted me-auto" data-bs-toggle="tooltip" data-bs-placement="bottom" title="">2.2.0.2</small>
 
 
     <button class="navbar-toggler" type="button" data-bs-toggle="collapse" data-bs-target="#navbar" aria-controls="navbar" aria-expanded="false" aria-label="Toggle navigation">
@@ -263,6 +263,24 @@ reused.</li>
 <span><span class="co"># The file is now empty (except for the root)</span></span>
 <span><span class="fu"><a href="../reference/h5_ls.html">h5_ls</a></span><span class="op">(</span><span class="va">file</span><span class="op">)</span></span>
 <span><span class="co">#&gt; character(0)</span></span></code></pre></div>
+</div>
+<div class="section level2">
+<h2 id="links-to-other-files">Links to Other Files<a class="anchor" aria-label="anchor" href="#links-to-other-files"></a>
+</h2>
+<p>An HDF5 file can also refer to other files: with a link to an object
+in another HDF5 file, or a dataset whose values are stored elsewhere.
+HDF5 opens those files as soon as such an object is used, whoever made
+the file. <code>h5lite</code> doesn’t. Reading one is an error,
+<code><a href="../reference/h5_str.html">h5_str()</a></code> shows where it leads, and
+<code><a href="../reference/h5_external.html">h5_external()</a></code> lists all of them:</p>
+<div class="sourceCode" id="cb7"><pre class="downlit sourceCode r">
+<code class="sourceCode R"><span><span class="fu"><a href="../reference/h5_external.html">h5_external</a></span><span class="op">(</span><span class="va">file</span><span class="op">)</span></span>
+<span><span class="co">#&gt; [1] name   type   file   object</span></span>
+<span><span class="co">#&gt; &lt;0 rows&gt; (or 0-length row.names)</span></span></code></pre></div>
+<p>This makes it easy to refuse a file you were sent, or one uploaded to
+a web application, unless it is self-contained. If you trust the file,
+<code>options(h5lite.external = TRUE)</code> lets <code>h5lite</code>
+read the files it refers to.</p>
 </div>
   </main><aside class="col-md-3"><nav id="toc" aria-label="Table of contents"><h2>On this page</h2>
     </nav></aside>

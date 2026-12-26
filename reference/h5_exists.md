@@ -50,6 +50,11 @@ This function provides a robust, error-free way to test for existence.
 - **Testing for an Attribute:** If `attr` is provided, the function
   checks if that attribute exists on the specified object `name`.
 
+A link to another file exists, but `h5lite` doesn't look in that file
+unless allowed to, so this returns `FALSE` for an attribute of what the
+link leads to, and for anything in it. See
+[`h5_external()`](https://cmmr.github.io/h5lite/reference/h5_external.md).
+
 ## See also
 
 [`h5_is_group()`](https://cmmr.github.io/h5lite/reference/h5_is_group.md),

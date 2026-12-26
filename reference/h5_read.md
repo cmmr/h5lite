@@ -157,9 +157,17 @@ Example: `as = c(.uint8 = "logical", .int = "bit64")`
   precedence over generic keys (e.g., `.uint`), which take precedence
   over the global default (`.`).
 
+## Data in Other Files
+
+An HDF5 file can take data from other files. Unless the
+`h5lite.external` option is `TRUE`, reading such data is an error of
+class `h5lite_external_error`, and the other files are not opened. See
+[`h5_external()`](https://cmmr.github.io/h5lite/reference/h5_external.md).
+
 ## See also
 
-[`h5_write()`](https://cmmr.github.io/h5lite/reference/h5_write.md)
+[`h5_write()`](https://cmmr.github.io/h5lite/reference/h5_write.md),
+[`h5_external()`](https://cmmr.github.io/h5lite/reference/h5_external.md)
 
 ## Examples
 

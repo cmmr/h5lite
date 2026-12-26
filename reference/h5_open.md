@@ -61,9 +61,9 @@ For example, `h5$write(data, "dset")` is equivalent to
 `h5_write(data, file, "dset")`.
 
 The available methods are: `attr_names`, `cd`, `class`, `close`,
-`create_group`, `delete`, `dim`, `exists`, `is_dataset`, `is_group`,
-`length`, `ls`, `move`, `names`, `pwd`, `read`, `str`, `typeof`,
-`write`.
+`create_group`, `delete`, `dim`, `exists`, `external`, `inspect`,
+`is_dataset`, `is_group`, `length`, `ls`, `move`, `names`, `pwd`,
+`read`, `str`, `typeof`, `write`.
 
 ### Navigation (`$cd()`, `$pwd()`)
 

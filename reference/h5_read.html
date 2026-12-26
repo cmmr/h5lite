@@ -11,7 +11,7 @@ loading the entire object into memory."><meta property="og:image" content="https
 
     <a class="navbar-brand me-2" href="../index.html">h5lite</a>
 
-    <small class="nav-text text-muted me-auto" data-bs-toggle="tooltip" data-bs-placement="bottom" title="">2.2.0.1</small>
+    <small class="nav-text text-muted me-auto" data-bs-toggle="tooltip" data-bs-placement="bottom" title="">2.2.0.2</small>
 
 
     <button class="navbar-toggler" type="button" data-bs-toggle="collapse" data-bs-target="#navbar" aria-controls="navbar" aria-expanded="false" aria-label="Toggle navigation">
@@ -165,8 +165,16 @@ will be read as <code>logical</code>, but unsigned integer <em>attributes</em> w
 which take precedence over the global default (<code>.</code>).</p></li>
 </ul></div>
     <div class="section level2">
+    <h2 id="data-in-other-files">Data in Other Files<a class="anchor" aria-label="anchor" href="#data-in-other-files"></a></h2>
+
+
+<p>An HDF5 file can take data from other files. Unless the <code>h5lite.external</code> option
+is <code>TRUE</code>, reading such data is an error of class <code>h5lite_external_error</code>, and the
+other files are not opened. See <code><a href="h5_external.html">h5_external()</a></code>.</p>
+    </div>
+    <div class="section level2">
     <h2 id="see-also">See also<a class="anchor" aria-label="anchor" href="#see-also"></a></h2>
-    <div class="dont-index"><p><code><a href="h5_write.html">h5_write()</a></code></p></div>
+    <div class="dont-index"><p><code><a href="h5_write.html">h5_write()</a></code>, <code><a href="h5_external.html">h5_external()</a></code></p></div>
     </div>
 
     <div class="section level2">

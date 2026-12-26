@@ -179,3 +179,26 @@ h5_delete(file, "archive_101")
 h5_ls(file)
 #> character(0)
 ```
+
+## Links to Other Files
+
+An HDF5 file can also refer to other files: with a link to an object in
+another HDF5 file, or a dataset whose values are stored elsewhere. HDF5
+opens those files as soon as such an object is used, whoever made the
+file. `h5lite` doesn’t. Reading one is an error,
+[`h5_str()`](https://cmmr.github.io/h5lite/reference/h5_str.md) shows
+where it leads, and
+[`h5_external()`](https://cmmr.github.io/h5lite/reference/h5_external.md)
+lists all of them:
+
+``` r
+
+h5_external(file)
+#> [1] name   type   file   object
+#> <0 rows> (or 0-length row.names)
+```
+
+This makes it easy to refuse a file you were sent, or one uploaded to a
+web application, unless it is self-contained. If you trust the file,
+`options(h5lite.external = TRUE)` lets `h5lite` read the files it refers
+to.

@@ -29,6 +29,10 @@ offers a fresh approach:
     as `int8`), but gives you granular control when you need to conform
     to a strict spec.
 
+4.  **Safe with Other People’s Files:** An HDF5 file can point to any
+    other file on your computer. `h5lite` doesn’t follow it there unless
+    you say so.
+
 ## Installation
 
 Install the released version from CRAN:

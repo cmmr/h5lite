@@ -18,6 +18,10 @@ the low-level details of the HDF5 C API.
 - **Safe by Default:** Auto-selects a safe R data type for numeric data
   to prevent overflow.
 
+- **Keeps to Your File:** Files that refer to other files on your
+  computer aren't followed there. See
+  [`h5_external()`](https://cmmr.github.io/h5lite/reference/h5_external.md).
+
 - **Easy Installation:** The required HDF5 library is bundled with the
   package.
 

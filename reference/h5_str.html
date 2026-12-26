@@ -11,7 +11,7 @@ dimensions, and attributes."><meta property="og:image" content="https://cmmr.git
 
     <a class="navbar-brand me-2" href="../index.html">h5lite</a>
 
-    <small class="nav-text text-muted me-auto" data-bs-toggle="tooltip" data-bs-placement="bottom" title="">2.2.0.1</small>
+    <small class="nav-text text-muted me-auto" data-bs-toggle="tooltip" data-bs-placement="bottom" title="">2.2.0.2</small>
 
 
     <button class="navbar-toggler" type="button" data-bs-toggle="collapse" data-bs-target="#navbar" aria-controls="navbar" aria-expanded="false" aria-label="Toggle navigation">
@@ -107,6 +107,9 @@ and prints a formatted summary to the R console.</p>
 <p>This function <strong>does not read any data</strong> into R. It only inspects the
 metadata (names, types, dimensions) of the objects in the file, making it
 fast and memory-safe for arbitrarily large files.</p>
+<p>Links to objects in other files, and virtual datasets, are shown with the file and
+object they refer to, as <code>&lt;external link: file.h5, /object&gt;</code>. Those files are not
+opened, unless the <code>h5lite.external</code> option is <code>TRUE</code> (see <code><a href="h5_external.html">h5_external()</a></code>).</p>
     </div>
     <div class="section level2">
     <h2 id="see-also">See also<a class="anchor" aria-label="anchor" href="#see-also"></a></h2>

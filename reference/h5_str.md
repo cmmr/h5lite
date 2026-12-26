@@ -50,6 +50,12 @@ This function **does not read any data** into R. It only inspects the
 metadata (names, types, dimensions) of the objects in the file, making
 it fast and memory-safe for arbitrarily large files.
 
+Links to objects in other files, and virtual datasets, are shown with
+the file and object they refer to, as
+`<external link: file.h5, /object>`. Those files are not opened, unless
+the `h5lite.external` option is `TRUE` (see
+[`h5_external()`](https://cmmr.github.io/h5lite/reference/h5_external.md)).
+
 ## See also
 
 [`h5_ls()`](https://cmmr.github.io/h5lite/reference/h5_ls.md),

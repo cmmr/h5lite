@@ -1,5 +1,41 @@
 # Changelog
 
+## h5lite 2.2.0.2
+
+- **Files that refer to other files are no longer followed.** An HDF5
+  file can name any other file as the place of some of its contents:
+  external links, external storage, and virtual datasets. h5lite read
+  whatever they named, so a file from someone else could show them any
+  file that R can read. Writes and deletions went through external links
+  too. Now that is an error, of class `h5lite_external_error`, and the
+  other file isn’t opened. If you use such files,
+  `options(h5lite.external = TRUE)` allows it again. Self-contained
+  files read as before, including virtual datasets with all of their
+  sources in the same file.
+- New
+  [`h5_external()`](https://cmmr.github.io/h5lite/reference/h5_external.md)
+  lists everything in a file that refers to other files, without opening
+  them. Use it to refuse such files.
+- [`h5_str()`](https://cmmr.github.io/h5lite/reference/h5_str.md) shows
+  where external links and virtual datasets lead.
+- HDF5 no longer loads filter plugins from `HDF5_PLUGIN_PATH`, unless
+  `options(h5lite.plugins = TRUE)` is set. A dataset with an unknown
+  filter, or any file that isn’t HDF5, had it load every library there.
+  SZ3 datasets therefore need this option now.
+- The `HDF5_DRIVER` and `HDF5_VOL_CONNECTOR` environment variables no
+  longer affect how files are opened.
+- Fixed crashes and memory corruption from damaged or malicious files:
+  [`h5_ls()`](https://cmmr.github.io/h5lite/reference/h5_ls.md),
+  [`h5_read()`](https://cmmr.github.io/h5lite/reference/h5_read.md) and
+  others used HDF5’s dimension scale functions on attributes of the
+  wrong type or size,
+  [`h5_ls()`](https://cmmr.github.io/h5lite/reference/h5_ls.md)
+  overflowed the C stack on deeply nested groups, and
+  [`h5_read()`](https://cmmr.github.io/h5lite/reference/h5_read.md)
+  could miscount the elements of a dataset with impossible dimensions.
+- [`h5_str()`](https://cmmr.github.io/h5lite/reference/h5_str.md) no
+  longer descends into a group that contains itself.
+
 ## h5lite 2.2.0.1
 
 - Requires hdf5lib 2.2.0.1 or later, so everything listed under “With
